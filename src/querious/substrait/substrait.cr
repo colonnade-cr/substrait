@@ -1,0 +1,3724 @@
+require "querious-engine"
+require "querious-proto"
+
+module Querious
+  # Official Substrait Protobuf v3 Plan Serialization & Deserialization.
+  #
+  # Wire format conforms to official Substrait `.proto` definitions:
+  # - `substrait/plan.proto` (`Plan`, `Version`, `PlanRel`)
+  # - `substrait/extensions/extensions.proto` (`SimpleExtensionURI`, `SimpleExtensionDeclaration`)
+  # - `substrait/type.proto` (`Type`, `NamedStruct`)
+  # - `substrait/algebra.proto` (`RelRoot`, `Rel`, `RelCommon`, `ReadRel`, `FilterRel`,
+  #   `ProjectRel`, `AggregateRel`, `JoinRel`, `SortRel`, `FetchRel`, `Expression`,
+  #   `AggregateFunction`, `SortField`, `MaskExpression`)
+  module Substrait
+    SPEC_MAJOR =  0_u32
+    SPEC_MINOR = 63_u32
+    SPEC_PATCH =  0_u32
+    PRODUCER   = "querious-0.1.0"
+
+    URI_COMPARISON     = "https://github.com/substrait-io/substrait/blob/main/extensions/functions_comparison.yaml"
+    URI_BOOLEAN        = "https://github.com/substrait-io/substrait/blob/main/extensions/functions_boolean.yaml"
+    URI_ARITHMETIC     = "https://github.com/substrait-io/substrait/blob/main/extensions/functions_arithmetic.yaml"
+    URI_AGG_ARITHMETIC = "https://github.com/substrait-io/substrait/blob/main/extensions/functions_aggregate_arithmetic.yaml"
+    URI_AGG_GENERIC    = "https://github.com/substrait-io/substrait/blob/main/extensions/functions_aggregate_generic.yaml"
+    URI_QUERIOUS_TYPES = "urn:querious:types"
+    URI_QUERIOUS_UDFS  = "urn:querious:udfs"
+
+    # ------------------------------------------------------------------
+    # Protobuf Wire Extensions (reusing `Querious::Flight::Protobuf`)
+    # ------------------------------------------------------------------
+    class ProtoWriter < Flight::Protobuf::Writer
+      def write_uint32_field(field_num : Int32, value : UInt32, emit_default : Bool = false) : Nil
+        return if !emit_default && value == 0_u32
+        write_tag(field_num, Flight::Protobuf::WIRE_VARINT)
+        write_varint(value.to_u64)
+      end
+
+      def write_int32_field(field_num : Int32, value : Int32, emit_default : Bool = false) : Nil
+        return if !emit_default && value == 0
+        write_tag(field_num, Flight::Protobuf::WIRE_VARINT)
+        # Proto3 int32 negative values are sign-extended to 64-bit two's complement varints.
+        write_varint(value.to_i64.to_u64!)
+      end
+
+      def write_int64_field(field_num : Int32, value : Int64, emit_default : Bool = false) : Nil
+        return if !emit_default && value == 0_i64
+        write_tag(field_num, Flight::Protobuf::WIRE_VARINT)
+        write_varint(value.to_u64!)
+      end
+
+      def write_bool_field(field_num : Int32, value : Bool, emit_default : Bool = false) : Nil
+        return if !emit_default && !value
+        write_tag(field_num, Flight::Protobuf::WIRE_VARINT)
+        write_varint(value ? 1_u64 : 0_u64)
+      end
+
+      def write_float_field(field_num : Int32, value : Float32, emit_default : Bool = false) : Nil
+        return if !emit_default && value == 0.0_f32
+        write_tag(field_num, Flight::Protobuf::WIRE_FIXED32)
+        IO::ByteFormat::LittleEndian.encode(value, @io)
+      end
+
+      def write_double_field(field_num : Int32, value : Float64, emit_default : Bool = false) : Nil
+        return if !emit_default && value == 0.0_f64
+        write_tag(field_num, Flight::Protobuf::WIRE_FIXED64)
+        IO::ByteFormat::LittleEndian.encode(value, @io)
+      end
+
+      def write_string_field_always(field_num : Int32, str : String) : Nil
+        write_bytes_field_always(field_num, str.to_slice)
+      end
+
+      def write_bytes_field_always(field_num : Int32, bytes : Bytes) : Nil
+        write_tag(field_num, Flight::Protobuf::WIRE_LEN)
+        write_varint(bytes.size.to_u64)
+        @io.write(bytes) if bytes.size > 0
+      end
+
+      def write_packed_int32_field(field_num : Int32, values : Array(Int32)) : Nil
+        return if values.empty?
+        sub = ProtoWriter.new
+        values.each { |v| sub.write_raw_varint(v.to_i64.to_u64!) }
+        write_message_field(field_num, sub.to_slice)
+      end
+
+      protected def write_raw_varint(value : UInt64) : Nil
+        write_varint(value)
+      end
+    end
+
+    class ProtoReader < Flight::Protobuf::Reader
+      def read_uint32 : UInt32
+        read_varint.to_u32!
+      end
+
+      def read_int32 : Int32
+        read_varint.to_i64!.to_i32!
+      end
+
+      def read_int64 : Int64
+        read_varint.to_i64!
+      end
+
+      def read_bool : Bool
+        read_varint != 0_u64
+      end
+
+      def read_float : Float32
+        @io.read_bytes(Float32, IO::ByteFormat::LittleEndian)
+      end
+
+      def read_double : Float64
+        @io.read_bytes(Float64, IO::ByteFormat::LittleEndian)
+      end
+
+      def read_packed_int32(wire_type : UInt8, dest : Array(Int32)) : Nil
+        case wire_type
+        when Flight::Protobuf::WIRE_VARINT
+          dest << read_int32
+        when Flight::Protobuf::WIRE_LEN
+          slice = read_bytes
+          sub = ProtoReader.new(slice)
+          while !sub.eof?
+            dest << sub.read_int32
+          end
+        else
+          skip(wire_type)
+        end
+      end
+
+      def eof? : Bool
+        @io.pos >= @len
+      end
+    end
+
+    # ------------------------------------------------------------------
+    # Substrait Plan, Version & Extensions Messages
+    # ------------------------------------------------------------------
+    struct Version
+      getter major_number : UInt32
+      getter minor_number : UInt32
+      getter patch_number : UInt32
+      getter git_hash : String
+      getter producer : String
+
+      def initialize(
+        @major_number : UInt32 = SPEC_MAJOR,
+        @minor_number : UInt32 = SPEC_MINOR,
+        @patch_number : UInt32 = SPEC_PATCH,
+        @git_hash : String = "",
+        @producer : String = PRODUCER,
+      )
+      end
+
+      def to_proto : Bytes
+        w = ProtoWriter.new
+        w.write_uint32_field(1, @major_number)
+        w.write_uint32_field(2, @minor_number)
+        w.write_uint32_field(3, @patch_number)
+        w.write_string_field(4, @git_hash)
+        w.write_string_field(5, @producer)
+        w.to_slice
+      end
+
+      def self.from_proto(bytes : Bytes) : Version
+        major = 0_u32
+        minor = 0_u32
+        patch = 0_u32
+        git = ""
+        prod = ""
+        r = ProtoReader.new(bytes)
+        r.each_field do |fn, wt|
+          case fn
+          when 1 then major = r.read_uint32
+          when 2 then minor = r.read_uint32
+          when 3 then patch = r.read_uint32
+          when 4 then git = r.read_string
+          when 5 then prod = r.read_string
+          else        r.skip(wt)
+          end
+        end
+        new(major, minor, patch, git, prod)
+      end
+    end
+
+    struct SimpleExtensionURI
+      getter extension_uri_anchor : UInt32
+      getter uri : String
+
+      def initialize(@extension_uri_anchor : UInt32, @uri : String)
+      end
+
+      def to_proto : Bytes
+        w = ProtoWriter.new
+        w.write_uint32_field(1, @extension_uri_anchor)
+        w.write_string_field(2, @uri)
+        w.to_slice
+      end
+
+      def self.from_proto(bytes : Bytes) : SimpleExtensionURI
+        anchor = 0_u32
+        uri = ""
+        r = ProtoReader.new(bytes)
+        r.each_field do |fn, wt|
+          case fn
+          when 1 then anchor = r.read_uint32
+          when 2 then uri = r.read_string
+          else        r.skip(wt)
+          end
+        end
+        new(anchor, uri)
+      end
+    end
+
+    struct ExtensionType
+      getter extension_uri_reference : UInt32
+      getter type_anchor : UInt32
+      getter name : String
+
+      def initialize(@extension_uri_reference : UInt32, @type_anchor : UInt32, @name : String)
+      end
+
+      def to_proto : Bytes
+        w = ProtoWriter.new
+        w.write_uint32_field(1, @extension_uri_reference)
+        w.write_uint32_field(2, @type_anchor)
+        w.write_string_field(3, @name)
+        w.to_slice
+      end
+
+      def self.from_proto(bytes : Bytes) : ExtensionType
+        uri_ref = 0_u32
+        anchor = 0_u32
+        name = ""
+        r = ProtoReader.new(bytes)
+        r.each_field do |fn, wt|
+          case fn
+          when 1 then uri_ref = r.read_uint32
+          when 2 then anchor = r.read_uint32
+          when 3 then name = r.read_string
+          else        r.skip(wt)
+          end
+        end
+        new(uri_ref, anchor, name)
+      end
+    end
+
+    struct ExtensionTypeVariation
+      getter extension_uri_reference : UInt32
+      getter type_variation_anchor : UInt32
+      getter name : String
+
+      def initialize(@extension_uri_reference : UInt32, @type_variation_anchor : UInt32, @name : String)
+      end
+
+      def to_proto : Bytes
+        w = ProtoWriter.new
+        w.write_uint32_field(1, @extension_uri_reference)
+        w.write_uint32_field(2, @type_variation_anchor)
+        w.write_string_field(3, @name)
+        w.to_slice
+      end
+
+      def self.from_proto(bytes : Bytes) : ExtensionTypeVariation
+        uri_ref = 0_u32
+        anchor = 0_u32
+        name = ""
+        r = ProtoReader.new(bytes)
+        r.each_field do |fn, wt|
+          case fn
+          when 1 then uri_ref = r.read_uint32
+          when 2 then anchor = r.read_uint32
+          when 3 then name = r.read_string
+          else        r.skip(wt)
+          end
+        end
+        new(uri_ref, anchor, name)
+      end
+    end
+
+    struct ExtensionFunction
+      getter extension_uri_reference : UInt32
+      getter function_anchor : UInt32
+      getter name : String
+
+      def initialize(@extension_uri_reference : UInt32, @function_anchor : UInt32, @name : String)
+      end
+
+      def to_proto : Bytes
+        w = ProtoWriter.new
+        w.write_uint32_field(1, @extension_uri_reference)
+        w.write_uint32_field(2, @function_anchor)
+        w.write_string_field(3, @name)
+        w.to_slice
+      end
+
+      def self.from_proto(bytes : Bytes) : ExtensionFunction
+        uri_ref = 0_u32
+        anchor = 0_u32
+        name = ""
+        r = ProtoReader.new(bytes)
+        r.each_field do |fn, wt|
+          case fn
+          when 1 then uri_ref = r.read_uint32
+          when 2 then anchor = r.read_uint32
+          when 3 then name = r.read_string
+          else        r.skip(wt)
+          end
+        end
+        new(uri_ref, anchor, name)
+      end
+    end
+
+    struct SimpleExtensionDeclaration
+      getter extension_type : ExtensionType?
+      getter extension_type_variation : ExtensionTypeVariation?
+      getter extension_function : ExtensionFunction?
+
+      def initialize(
+        @extension_type : ExtensionType? = nil,
+        @extension_type_variation : ExtensionTypeVariation? = nil,
+        @extension_function : ExtensionFunction? = nil,
+      )
+      end
+
+      def self.for_function(uri_ref : UInt32, anchor : UInt32, name : String) : SimpleExtensionDeclaration
+        new(extension_function: ExtensionFunction.new(uri_ref, anchor, name))
+      end
+
+      def self.for_type(uri_ref : UInt32, anchor : UInt32, name : String) : SimpleExtensionDeclaration
+        new(extension_type: ExtensionType.new(uri_ref, anchor, name))
+      end
+
+      def to_proto : Bytes
+        w = ProtoWriter.new
+        if et = @extension_type
+          w.write_message_field(1, et.to_proto)
+        elsif etv = @extension_type_variation
+          w.write_message_field(2, etv.to_proto)
+        elsif ef = @extension_function
+          w.write_message_field(3, ef.to_proto)
+        end
+        w.to_slice
+      end
+
+      def self.from_proto(bytes : Bytes) : SimpleExtensionDeclaration
+        et : ExtensionType? = nil
+        etv : ExtensionTypeVariation? = nil
+        ef : ExtensionFunction? = nil
+        r = ProtoReader.new(bytes)
+        r.each_field do |fn, wt|
+          case fn
+          when 1 then et = ExtensionType.from_proto(r.read_bytes)
+          when 2 then etv = ExtensionTypeVariation.from_proto(r.read_bytes)
+          when 3 then ef = ExtensionFunction.from_proto(r.read_bytes)
+          else        r.skip(wt)
+          end
+        end
+        new(et, etv, ef)
+      end
+    end
+
+    struct ProtoAny
+      property type_url : String
+      property value : Bytes
+
+      def initialize(@type_url : String = "", @value : Bytes = Bytes.empty)
+      end
+
+      def to_proto : Bytes
+        w = ProtoWriter.new
+        w.write_string_field(1, @type_url)
+        w.write_bytes_field(2, @value)
+        w.to_slice
+      end
+
+      def self.from_proto(bytes : Bytes) : ProtoAny
+        type_url = ""
+        value = Bytes.empty
+        r = ProtoReader.new(bytes)
+        r.each_field do |fn, wt|
+          case fn
+          when 1 then type_url = r.read_string
+          when 2 then value = r.read_bytes.dup
+          else        r.skip(wt)
+          end
+        end
+        new(type_url, value)
+      end
+    end
+
+    struct AdvancedExtension
+      property optimizations : Array(ProtoAny)
+      property enhancement : ProtoAny?
+
+      def initialize(
+        @optimizations : Array(ProtoAny) = [] of ProtoAny,
+        @enhancement : ProtoAny? = nil,
+      )
+      end
+
+      def to_proto : Bytes
+        w = ProtoWriter.new
+        @optimizations.each { |opt| w.write_message_field(1, opt.to_proto) }
+        if enh = @enhancement
+          w.write_message_field(2, enh.to_proto)
+        end
+        w.to_slice
+      end
+
+      def self.from_proto(bytes : Bytes) : AdvancedExtension
+        opts = [] of ProtoAny
+        enh : ProtoAny? = nil
+        r = ProtoReader.new(bytes)
+        r.each_field do |fn, wt|
+          case fn
+          when 1 then opts << ProtoAny.from_proto(r.read_bytes)
+          when 2 then enh = ProtoAny.from_proto(r.read_bytes)
+          else        r.skip(wt)
+          end
+        end
+        new(opts, enh)
+      end
+    end
+
+    # ------------------------------------------------------------------
+    # Substrait Type & NamedStruct (`substrait/type.proto`)
+    # ------------------------------------------------------------------
+    enum Nullability : Int32
+      Unspecified = 0
+      Nullable    = 1
+      Required    = 2
+    end
+
+    enum TypeTag : Int32
+      Boolean              =  1
+      I8                   =  2
+      I16                  =  3
+      I32                  =  5
+      I64                  =  7
+      FP32                 = 10
+      FP64                 = 11
+      String               = 12
+      Binary               = 13
+      Timestamp            = 14
+      Date                 = 16
+      Time                 = 17
+      IntervalYear         = 19
+      IntervalDay          = 20
+      FixedChar            = 21
+      VarChar              = 22
+      FixedBinary          = 23
+      Decimal              = 24
+      Struct               = 25
+      List                 = 27
+      Map                  = 28
+      TimestampTZ          = 29
+      UserDefined          = 30
+      UUID                 = 32
+      PrecisionTimestamp   = 33
+      PrecisionTimestampTZ = 34
+      IntervalCompound     = 35
+      PrecisionTime        = 36
+    end
+
+    class SubstraitType
+      getter tag : TypeTag
+      getter nullability : Nullability
+      getter type_variation_reference : UInt32
+      getter precision : Int32
+      getter scale : Int32
+      getter length : Int32
+      getter type_reference : UInt32
+      getter struct_types : Array(SubstraitType)
+
+      def initialize(
+        @tag : TypeTag,
+        @nullability : Nullability = Nullability::Nullable,
+        @type_variation_reference : UInt32 = 0_u32,
+        @precision : Int32 = 0,
+        @type_reference : UInt32 = 0_u32,
+        @struct_types : Array(SubstraitType) = [] of SubstraitType,
+        @scale : Int32 = 0,
+        @length : Int32 = 0,
+      )
+      end
+
+      def nullable? : Bool
+        @nullability != Nullability::Required
+      end
+
+      def to_proto : Bytes
+        w = ProtoWriter.new
+        sub = ProtoWriter.new
+        case @tag
+        when .boolean?, .i8?, .i16?, .i32?, .i64?, .fp32?, .fp64?, .string?, .binary?, .timestamp?, .date?, .time?, .interval_year?, .timestamp_tz?, .uuid?
+          sub.write_uint32_field(1, @type_variation_reference)
+          sub.write_int32_field(2, @nullability.value)
+        when .interval_day?
+          sub.write_uint32_field(1, @type_variation_reference)
+          sub.write_int32_field(2, @nullability.value)
+          sub.write_int32_field(3, @precision)
+        when .fixed_char?, .var_char?, .fixed_binary?
+          sub.write_int32_field(1, @length)
+          sub.write_uint32_field(2, @type_variation_reference)
+          sub.write_int32_field(3, @nullability.value)
+        when .decimal?
+          sub.write_int32_field(1, @scale)
+          sub.write_int32_field(2, @precision)
+          sub.write_uint32_field(3, @type_variation_reference)
+          sub.write_int32_field(4, @nullability.value)
+        when .precision_timestamp?, .precision_timestamp_tz?, .interval_compound?, .precision_time?
+          sub.write_int32_field(1, @precision)
+          sub.write_uint32_field(2, @type_variation_reference)
+          sub.write_int32_field(3, @nullability.value)
+        when .struct?
+          @struct_types.each { |t| sub.write_message_field(1, t.to_proto) }
+          sub.write_uint32_field(2, @type_variation_reference)
+          sub.write_int32_field(3, @nullability.value)
+        when .list?
+          if elem = @struct_types.first?
+            sub.write_message_field(1, elem.to_proto)
+          end
+          sub.write_uint32_field(2, @type_variation_reference)
+          sub.write_int32_field(3, @nullability.value)
+        when .map?
+          if k = @struct_types[0]?
+            sub.write_message_field(1, k.to_proto)
+          end
+          if v = @struct_types[1]?
+            sub.write_message_field(2, v.to_proto)
+          end
+          sub.write_uint32_field(3, @type_variation_reference)
+          sub.write_int32_field(4, @nullability.value)
+        when .user_defined?
+          sub.write_uint32_field(1, @type_reference)
+          sub.write_uint32_field(2, @type_variation_reference)
+          sub.write_int32_field(3, @nullability.value)
+        end
+        w.write_message_field(@tag.value, sub.to_slice)
+        w.to_slice
+      end
+
+      def self.from_proto(bytes : Bytes) : SubstraitType
+        r = ProtoReader.new(bytes)
+        r.each_field do |fn, wt|
+          if wt == Flight::Protobuf::WIRE_LEN
+            tag = case fn
+                  when 37 then TypeTag::PrecisionTimestamp
+                  when 38 then TypeTag::PrecisionTimestampTZ
+                  else         TypeTag.from_value?(fn)
+                  end
+            return decode_variant(tag, r.read_bytes) if tag
+          end
+          r.skip(wt)
+        end
+        raise Error.new("Empty or unsupported substrait.Type message")
+      end
+
+      private def self.decode_variant(tag : TypeTag, bytes : Bytes) : SubstraitType
+        var_ref = 0_u32
+        nullability = Nullability::Unspecified
+        precision = 0
+        scale = 0
+        length = 0
+        type_ref = 0_u32
+        struct_types = [] of SubstraitType
+        r = ProtoReader.new(bytes)
+        case tag
+        when .boolean?, .i8?, .i16?, .i32?, .i64?, .fp32?, .fp64?, .string?, .binary?, .timestamp?, .date?, .time?, .interval_year?, .timestamp_tz?, .uuid?
+          r.each_field do |fn, wt|
+            case fn
+            when 1 then var_ref = r.read_uint32
+            when 2 then nullability = Nullability.from_value?(r.read_int32) || Nullability::Unspecified
+            else        r.skip(wt)
+            end
+          end
+        when .interval_day?
+          r.each_field do |fn, wt|
+            case fn
+            when 1 then var_ref = r.read_uint32
+            when 2 then nullability = Nullability.from_value?(r.read_int32) || Nullability::Unspecified
+            when 3 then precision = r.read_int32
+            else        r.skip(wt)
+            end
+          end
+        when .fixed_char?, .var_char?, .fixed_binary?
+          r.each_field do |fn, wt|
+            case fn
+            when 1 then length = r.read_int32
+            when 2 then var_ref = r.read_uint32
+            when 3 then nullability = Nullability.from_value?(r.read_int32) || Nullability::Unspecified
+            else        r.skip(wt)
+            end
+          end
+        when .decimal?
+          r.each_field do |fn, wt|
+            case fn
+            when 1 then scale = r.read_int32
+            when 2 then precision = r.read_int32
+            when 3 then var_ref = r.read_uint32
+            when 4 then nullability = Nullability.from_value?(r.read_int32) || Nullability::Unspecified
+            else        r.skip(wt)
+            end
+          end
+        when .precision_timestamp?, .precision_timestamp_tz?, .interval_compound?, .precision_time?
+          r.each_field do |fn, wt|
+            case fn
+            when 1 then precision = r.read_int32
+            when 2 then var_ref = r.read_uint32
+            when 3 then nullability = Nullability.from_value?(r.read_int32) || Nullability::Unspecified
+            else        r.skip(wt)
+            end
+          end
+        when .struct?
+          r.each_field do |fn, wt|
+            case fn
+            when 1 then struct_types << SubstraitType.from_proto(r.read_bytes)
+            when 2 then var_ref = r.read_uint32
+            when 3 then nullability = Nullability.from_value?(r.read_int32) || Nullability::Unspecified
+            else        r.skip(wt)
+            end
+          end
+        when .list?
+          r.each_field do |fn, wt|
+            case fn
+            when 1 then struct_types << SubstraitType.from_proto(r.read_bytes)
+            when 2 then var_ref = r.read_uint32
+            when 3 then nullability = Nullability.from_value?(r.read_int32) || Nullability::Unspecified
+            else        r.skip(wt)
+            end
+          end
+        when .map?
+          key_t : SubstraitType? = nil
+          val_t : SubstraitType? = nil
+          r.each_field do |fn, wt|
+            case fn
+            when 1 then key_t = SubstraitType.from_proto(r.read_bytes)
+            when 2 then val_t = SubstraitType.from_proto(r.read_bytes)
+            when 3 then var_ref = r.read_uint32
+            when 4 then nullability = Nullability.from_value?(r.read_int32) || Nullability::Unspecified
+            else        r.skip(wt)
+            end
+          end
+          struct_types << key_t if key_t
+          struct_types << val_t if val_t
+        when .user_defined?
+          r.each_field do |fn, wt|
+            case fn
+            when 1 then type_ref = r.read_uint32
+            when 2 then var_ref = r.read_uint32
+            when 3 then nullability = Nullability.from_value?(r.read_int32) || Nullability::Unspecified
+            else        r.skip(wt)
+            end
+          end
+        end
+        new(tag, nullability, var_ref, precision, type_ref, struct_types, scale, length)
+      end
+    end
+
+    struct NamedStruct
+      getter names : Array(String)
+      getter struct_types : Array(SubstraitType)
+      getter nullability : Nullability
+
+      def initialize(
+        @names : Array(String) = [] of String,
+        @struct_types : Array(SubstraitType) = [] of SubstraitType,
+        @nullability : Nullability = Nullability::Required,
+      )
+      end
+
+      def to_proto : Bytes
+        w = ProtoWriter.new
+        @names.each { |n| w.write_string_field_always(1, n) }
+        st = ProtoWriter.new
+        @struct_types.each { |t| st.write_message_field(1, t.to_proto) }
+        st.write_int32_field(3, @nullability.value)
+        w.write_message_field(2, st.to_slice)
+        w.to_slice
+      end
+
+      def self.from_proto(bytes : Bytes) : NamedStruct
+        names = [] of String
+        types = [] of SubstraitType
+        nullability = Nullability::Unspecified
+        r = ProtoReader.new(bytes)
+        r.each_field do |fn, wt|
+          case fn
+          when 1 then names << r.read_string
+          when 2
+            sr = ProtoReader.new(r.read_bytes)
+            sr.each_field do |sfn, swt|
+              case sfn
+              when 1 then types << SubstraitType.from_proto(sr.read_bytes)
+              when 3 then nullability = Nullability.from_value?(sr.read_int32) || Nullability::Unspecified
+              else        sr.skip(swt)
+              end
+            end
+          else
+            r.skip(wt)
+          end
+        end
+        new(names, types, nullability)
+      end
+    end
+
+    # ------------------------------------------------------------------
+    # Substrait Expressions (`substrait/algebra.proto`)
+    # ------------------------------------------------------------------
+    struct MaskExpression
+      getter fields : Array(Int32)
+
+      def initialize(@fields : Array(Int32))
+      end
+
+      def to_proto : Bytes
+        ss = ProtoWriter.new
+        @fields.each do |idx|
+          item = ProtoWriter.new
+          item.write_int32_field(1, idx)
+          ss.write_message_field(1, item.to_slice)
+        end
+        w = ProtoWriter.new
+        w.write_message_field(1, ss.to_slice)
+        w.to_slice
+      end
+
+      def self.from_proto(bytes : Bytes) : MaskExpression
+        fields = [] of Int32
+        r = ProtoReader.new(bytes)
+        r.each_field do |fn, wt|
+          if fn == 1
+            sr = ProtoReader.new(r.read_bytes)
+            sr.each_field do |sfn, swt|
+              if sfn == 1
+                ir = ProtoReader.new(sr.read_bytes)
+                idx = 0
+                ir.each_field do |ifn, iwt|
+                  ifn == 1 ? (idx = ir.read_int32) : ir.skip(iwt)
+                end
+                fields << idx
+              else
+                sr.skip(swt)
+              end
+            end
+          else
+            r.skip(wt)
+          end
+        end
+        new(fields)
+      end
+    end
+
+    enum LiteralKind : Int32
+      Boolean              =  1
+      I8                   =  2
+      I16                  =  3
+      I32                  =  5
+      I64                  =  7
+      FP32                 = 10
+      FP64                 = 11
+      String               = 12
+      Binary               = 13
+      Timestamp            = 14
+      Date                 = 16
+      Time                 = 17
+      IntervalYearToMonth  = 19
+      IntervalDayToSecond  = 20
+      FixedChar            = 21
+      VarChar              = 22
+      FixedBinary          = 23
+      Decimal              = 24
+      Struct               = 25
+      Map                  = 26
+      TimestampTZ          = 27
+      UUID                 = 28
+      Null                 = 29
+      List                 = 30
+      EmptyList            = 31
+      EmptyMap             = 32
+      UserDefined          = 33
+      PrecisionTimestamp   = 34
+      PrecisionTimestampTZ = 35
+      IntervalCompound     = 36
+      PrecisionTime        = 37
+    end
+
+    enum FailureBehavior : Int32
+      Unspecified    = 0
+      ReturnNull     = 1
+      ThrowException = 2
+    end
+
+    enum SortDirection : Int32
+      Unspecified    = 0
+      AscNullsFirst  = 1
+      AscNullsLast   = 2
+      DescNullsFirst = 3
+      DescNullsLast  = 4
+      Clustered      = 5
+    end
+
+    enum AggregationPhase : Int32
+      Unspecified                = 0
+      InitialToIntermediate      = 1
+      IntermediateToIntermediate = 2
+      InitialToResult            = 3
+      IntermediateToResult       = 4
+    end
+
+    enum AggregationInvocation : Int32
+      Unspecified = 0
+      All         = 1
+      Distinct    = 2
+    end
+
+    abstract class Expression
+      abstract def to_proto : Bytes
+
+      def self.from_proto(bytes : Bytes) : Expression
+        r = ProtoReader.new(bytes)
+        r.each_field do |fn, wt|
+          case fn
+          when  1 then return LiteralExpression.from_proto_inner(r.read_bytes)
+          when  2 then return FieldReferenceExpression.from_proto_inner(r.read_bytes)
+          when  3 then return ScalarFunctionExpression.from_proto_inner(r.read_bytes)
+          when  6 then return IfThenExpression.from_proto_inner(r.read_bytes)
+          when  8 then return SingularOrListExpression.from_proto_inner(r.read_bytes)
+          when 11 then return CastExpression.from_proto_inner(r.read_bytes)
+          else         r.skip(wt)
+          end
+        end
+        raise UnsupportedError.new("Unsupported or empty substrait.Expression variant")
+      end
+    end
+
+    class LiteralExpression < Expression
+      alias Value = Nil | Bool | Int8 | Int16 | Int32 | Int64 | UInt64 | Float32 | Float64 | String | Bytes
+
+      getter kind : LiteralKind
+      getter value : Value
+      getter null_type : SubstraitType?
+      getter precision : Int32
+      getter type_reference : UInt32
+      getter? nullable : Bool
+      getter type_variation_reference : UInt32
+
+      def initialize(
+        @kind : LiteralKind,
+        @value : Value = nil,
+        @null_type : SubstraitType? = nil,
+        @precision : Int32 = 0,
+        @type_reference : UInt32 = 0_u32,
+        @nullable : Bool = false,
+        @type_variation_reference : UInt32 = 0_u32,
+      )
+      end
+
+      def to_proto : Bytes
+        inner = ProtoWriter.new
+        case @kind
+        when .boolean?
+          inner.write_bool_field(1, @value.as(Bool), emit_default: true)
+        when .i8?
+          inner.write_int32_field(2, @value.as(Int8).to_i32, emit_default: true)
+        when .i16?
+          inner.write_int32_field(3, @value.as(Int16).to_i32, emit_default: true)
+        when .i32?
+          inner.write_int32_field(5, @value.as(Int32), emit_default: true)
+        when .i64?
+          inner.write_int64_field(7, @value.as(Int64), emit_default: true)
+        when .fp32?
+          inner.write_float_field(10, @value.as(Float32), emit_default: true)
+        when .fp64?
+          inner.write_double_field(11, @value.as(Float64), emit_default: true)
+        when .string?
+          inner.write_string_field_always(12, @value.as(String))
+        when .binary?
+          inner.write_bytes_field_always(13, @value.as(Bytes))
+        when .timestamp?
+          inner.write_int64_field(14, @value.as(Int64), emit_default: true)
+        when .date?
+          inner.write_int32_field(16, @value.as(Int32), emit_default: true)
+        when .time?
+          inner.write_int64_field(17, @value.as(Int64), emit_default: true)
+        when .fixed_char?
+          inner.write_string_field_always(21, @value.as(String))
+        when .var_char?
+          vc = ProtoWriter.new
+          vc.write_string_field_always(1, @value.as(String))
+          inner.write_message_field(22, vc.to_slice)
+        when .fixed_binary?
+          inner.write_bytes_field_always(23, @value.as(Bytes))
+        when .timestamp_tz?
+          inner.write_int64_field(27, @value.as(Int64), emit_default: true)
+        when .uuid?
+          inner.write_bytes_field_always(28, @value.as(Bytes))
+        when .null?
+          nt = @null_type || raise Error.new("Null LiteralExpression missing null_type")
+          inner.write_message_field(29, nt.to_proto)
+        when .user_defined?
+          ud = ProtoWriter.new
+          ud.write_uint32_field(1, @type_reference)
+          # google.protobuf.Any: field 1 = type_url, field 2 = raw bytes
+          any_w = ProtoWriter.new
+          any_w.write_string_field(1, "urn:querious:uint")
+          val_w = ProtoWriter.new
+          val_w.write_varint_field(1, @value.as(UInt64))
+          any_w.write_bytes_field_always(2, val_w.to_slice)
+          ud.write_message_field(2, any_w.to_slice)
+          inner.write_message_field(33, ud.to_slice)
+        when .precision_timestamp?, .precision_timestamp_tz?, .precision_time?
+          pt = ProtoWriter.new
+          pt.write_int32_field(1, @precision)
+          pt.write_int64_field(2, @value.as(Int64))
+          inner.write_message_field(@kind.value, pt.to_slice)
+        end
+        inner.write_bool_field(50, @nullable)
+        inner.write_uint32_field(51, @type_variation_reference)
+
+        w = ProtoWriter.new
+        w.write_message_field(1, inner.to_slice)
+        w.to_slice
+      end
+
+      def self.from_proto_inner(bytes : Bytes) : LiteralExpression
+        kind : LiteralKind? = nil
+        value : Value = nil
+        null_type : SubstraitType? = nil
+        precision = 0
+        type_ref = 0_u32
+        nullable = false
+        type_var_ref = 0_u32
+
+        r = ProtoReader.new(bytes)
+        r.each_field do |fn, wt|
+          case fn
+          when 1
+            kind = LiteralKind::Boolean
+            value = r.read_bool
+          when 2
+            kind = LiteralKind::I8
+            value = r.read_int32.to_i8!
+          when 3
+            kind = LiteralKind::I16
+            value = r.read_int32.to_i16!
+          when 5
+            kind = LiteralKind::I32
+            value = r.read_int32
+          when 7
+            kind = LiteralKind::I64
+            value = r.read_int64
+          when 10
+            kind = LiteralKind::FP32
+            value = r.read_float
+          when 11
+            kind = LiteralKind::FP64
+            value = r.read_double
+          when 12
+            kind = LiteralKind::String
+            value = r.read_string
+          when 13
+            kind = LiteralKind::Binary
+            value = r.read_bytes.dup
+          when 14
+            kind = LiteralKind::Timestamp
+            value = r.read_int64
+          when 16
+            kind = LiteralKind::Date
+            value = r.read_int32
+          when 17
+            kind = LiteralKind::Time
+            value = r.read_int64
+          when 19
+            kind = LiteralKind::IntervalYearToMonth
+            ir = ProtoReader.new(r.read_bytes)
+            years = 0
+            months = 0
+            ir.each_field do |ifn, iwt|
+              case ifn
+              when 1 then years = ir.read_int32
+              when 2 then months = ir.read_int32
+              else        ir.skip(iwt)
+              end
+            end
+            value = years * 12 + months
+          when 20
+            kind = LiteralKind::IntervalDayToSecond
+            ir = ProtoReader.new(r.read_bytes)
+            days = 0
+            secs = 0
+            micros = 0
+            subsecs = 0_i64
+            prec = 0
+            has_subsecs = false
+            ir.each_field do |ifn, iwt|
+              case ifn
+              when 1 then days = ir.read_int32
+              when 2 then secs = ir.read_int32
+              when 3 then micros = ir.read_int32
+              when 4
+                subsecs = ir.read_int64
+                has_subsecs = true
+              when 5 then prec = ir.read_int32
+              else        ir.skip(iwt)
+              end
+            end
+            sub_ns = if has_subsecs
+                       if prec <= 9
+                         subsecs * (10_i64 ** (9 - prec))
+                       else
+                         subsecs // (10_i64 ** (prec - 9))
+                       end
+                     else
+                       micros.to_i64 * 1_000_i64
+                     end
+            value = days.to_i64 * 86_400_000_000_000_i64 + secs.to_i64 * 1_000_000_000_i64 + sub_ns
+          when 21
+            kind = LiteralKind::FixedChar
+            value = r.read_string
+          when 22
+            kind = LiteralKind::VarChar
+            vr = ProtoReader.new(r.read_bytes)
+            str = ""
+            vr.each_field do |vfn, vwt|
+              vfn == 1 ? (str = vr.read_string) : vr.skip(vwt)
+            end
+            value = str
+          when 23
+            kind = LiteralKind::FixedBinary
+            value = r.read_bytes.dup
+          when 24
+            kind = LiteralKind::Decimal
+            dr = ProtoReader.new(r.read_bytes)
+            raw = Bytes.empty
+            scale = 0
+            dr.each_field do |dfn, dwt|
+              case dfn
+              when 1 then raw = dr.read_bytes
+              when 2 then precision = dr.read_int32
+              when 3 then scale = dr.read_int32
+              else        dr.skip(dwt)
+              end
+            end
+            dec_val = 0.0
+            if raw.size == 16
+              lo = IO::ByteFormat::LittleEndian.decode(UInt64, raw[0, 8])
+              hi = IO::ByteFormat::LittleEndian.decode(UInt64, raw[8, 8])
+              u128 = (hi.to_u128 << 64) | lo.to_u128
+              dec_val = u128.to_i128!.to_f64 / (10.0 ** scale)
+            elsif raw.size == 8
+              dec_val = IO::ByteFormat::LittleEndian.decode(Int64, raw).to_f64 / (10.0 ** scale)
+            end
+            value = dec_val
+          when 25
+            kind = LiteralKind::Struct
+            value = r.read_bytes.dup
+          when 26
+            kind = LiteralKind::Map
+            value = r.read_bytes.dup
+          when 27
+            if wt == Flight::Protobuf::WIRE_LEN
+              kind = LiteralKind::Null
+              null_type = SubstraitType.from_proto(r.read_bytes)
+              nullable = true
+            else
+              kind = LiteralKind::TimestampTZ
+              value = r.read_int64
+            end
+          when 28
+            kind = LiteralKind::UUID
+            value = r.read_bytes.dup
+          when 29
+            if wt == Flight::Protobuf::WIRE_VARINT
+              kind = LiteralKind::TimestampTZ
+              value = r.read_int64
+            else
+              kind = LiteralKind::Null
+              null_type = SubstraitType.from_proto(r.read_bytes)
+              nullable = true
+            end
+          when 30
+            kind = LiteralKind::List
+            value = r.read_bytes.dup
+          when 31
+            kind = LiteralKind::EmptyList
+            value = r.read_bytes.dup
+          when 32
+            kind = LiteralKind::EmptyMap
+            value = r.read_bytes.dup
+          when 33
+            kind = LiteralKind::UserDefined
+            ur = ProtoReader.new(r.read_bytes)
+            uval = 0_u64
+            ur.each_field do |ufn, uwt|
+              case ufn
+              when 1 then type_ref = ur.read_uint32
+              when 2
+                ar = ProtoReader.new(ur.read_bytes)
+                ar.each_field do |afn, awt|
+                  if afn == 2
+                    vr = ProtoReader.new(ar.read_bytes)
+                    vr.each_field do |vfn, vwt|
+                      vfn == 1 ? (uval = vr.read_varint) : vr.skip(vwt)
+                    end
+                  else
+                    ar.skip(awt)
+                  end
+                end
+              else
+                ur.skip(uwt)
+              end
+            end
+            value = uval
+          when 34, 35, 37
+            kind = case fn
+                   when 34 then LiteralKind::PrecisionTimestamp
+                   when 35 then LiteralKind::PrecisionTimestampTZ
+                   else         LiteralKind::PrecisionTime
+                   end
+            pr = ProtoReader.new(r.read_bytes)
+            ts_val = 0_i64
+            pr.each_field do |pfn, pwt|
+              case pfn
+              when 1 then precision = pr.read_int32
+              when 2 then ts_val = pr.read_int64
+              else        pr.skip(pwt)
+              end
+            end
+            value = ts_val
+          when 36
+            kind = LiteralKind::IntervalCompound
+            value = r.read_bytes.dup
+          when 50
+            nullable = r.read_bool
+          when 51
+            type_var_ref = r.read_uint32
+          else
+            r.skip(wt)
+          end
+        end
+
+        k = kind || raise Error.new("Empty or unsupported substrait.Expression.Literal")
+        new(k, value, null_type, precision, type_ref, nullable, type_var_ref)
+      end
+    end
+
+    class FieldReferenceExpression < Expression
+      getter field_index : Int32
+      getter? root_reference : Bool
+      getter outer_reference_steps : UInt32?
+
+      def initialize(
+        @field_index : Int32,
+        @root_reference : Bool = true,
+        @outer_reference_steps : UInt32? = nil,
+      )
+      end
+
+      def to_proto : Bytes
+        # ReferenceSegment.StructField: field 1 = int32 field
+        sf = ProtoWriter.new
+        sf.write_int32_field(1, @field_index)
+
+        # ReferenceSegment: field 2 = StructField struct_field
+        seg = ProtoWriter.new
+        seg.write_message_field(2, sf.to_slice)
+
+        # FieldReference: field 1 = direct_reference, field 4 = root_reference / field 5 = outer_reference
+        fr = ProtoWriter.new
+        fr.write_message_field(1, seg.to_slice)
+        if steps = @outer_reference_steps
+          outer = ProtoWriter.new
+          outer.write_uint32_field(1, steps)
+          fr.write_message_field(5, outer.to_slice)
+        elsif @root_reference
+          fr.write_message_field(4, Bytes.empty)
+        end
+
+        w = ProtoWriter.new
+        w.write_message_field(2, fr.to_slice)
+        w.to_slice
+      end
+
+      def self.from_proto_inner(bytes : Bytes) : FieldReferenceExpression
+        field_idx = 0
+        is_root = false
+        outer_steps : UInt32? = nil
+        r = ProtoReader.new(bytes)
+        r.each_field do |fn, wt|
+          case fn
+          when 1
+            # ReferenceSegment
+            sr = ProtoReader.new(r.read_bytes)
+            sr.each_field do |sfn, swt|
+              if sfn == 2
+                # StructField
+                sfr = ProtoReader.new(sr.read_bytes)
+                sfr.each_field do |ffn, fwt|
+                  ffn == 1 ? (field_idx = sfr.read_int32) : sfr.skip(fwt)
+                end
+              else
+                sr.skip(swt)
+              end
+            end
+          when 3
+            # Expression root_type (or empty RootReference in legacy encoders)
+            slice = r.read_bytes
+            is_root = true if slice.empty?
+          when 4
+            r.skip(wt)
+            is_root = true
+          when 5
+            steps = 0_u32
+            outr = ProtoReader.new(r.read_bytes)
+            outr.each_field do |ofn, owt|
+              ofn == 1 ? (steps = outr.read_uint32) : outr.skip(owt)
+            end
+            outer_steps = steps
+          else
+            r.skip(wt)
+          end
+        end
+        new(field_idx, is_root || outer_steps.nil?, outer_steps)
+      end
+    end
+
+    class SingularOrListExpression < Expression
+      getter value : Expression
+      getter options : Array(Expression)
+
+      def initialize(@value : Expression, @options : Array(Expression))
+      end
+
+      def to_proto : Bytes
+        inner = ProtoWriter.new
+        inner.write_message_field(1, @value.to_proto)
+        @options.each { |opt| inner.write_message_field(2, opt.to_proto) }
+
+        w = ProtoWriter.new
+        w.write_message_field(8, inner.to_slice)
+        w.to_slice
+      end
+
+      def self.from_proto_inner(bytes : Bytes) : SingularOrListExpression
+        val : Expression? = nil
+        opts = [] of Expression
+        r = ProtoReader.new(bytes)
+        r.each_field do |fn, wt|
+          case fn
+          when 1 then val = Expression.from_proto(r.read_bytes)
+          when 2 then opts << Expression.from_proto(r.read_bytes)
+          else        r.skip(wt)
+          end
+        end
+        new(val || raise(Error.new("SingularOrList missing value")), opts)
+      end
+    end
+
+    struct FunctionArgument
+      getter value : Expression?
+      getter type : SubstraitType?
+      getter enum_val : String?
+
+      def initialize(@value : Expression? = nil, @type : SubstraitType? = nil, @enum_val : String? = nil)
+      end
+
+      def to_proto : Bytes
+        w = ProtoWriter.new
+        if ev = @enum_val
+          w.write_string_field_always(1, ev)
+        elsif ty = @type
+          w.write_message_field(2, ty.to_proto)
+        elsif val = @value
+          w.write_message_field(3, val.to_proto)
+        end
+        w.to_slice
+      end
+
+      def self.from_proto(bytes : Bytes) : FunctionArgument
+        val : Expression? = nil
+        ty : SubstraitType? = nil
+        ev : String? = nil
+        r = ProtoReader.new(bytes)
+        r.each_field do |fn, wt|
+          case fn
+          when 1 then ev = r.read_string
+          when 2 then ty = SubstraitType.from_proto(r.read_bytes)
+          when 3 then val = Expression.from_proto(r.read_bytes)
+          else        r.skip(wt)
+          end
+        end
+        new(val, ty, ev)
+      end
+    end
+
+    class ScalarFunctionExpression < Expression
+      getter function_reference : UInt32
+      getter arguments : Array(FunctionArgument)
+      getter output_type : SubstraitType?
+
+      def initialize(
+        @function_reference : UInt32,
+        @arguments : Array(FunctionArgument),
+        @output_type : SubstraitType? = nil,
+      )
+      end
+
+      def to_proto : Bytes
+        inner = ProtoWriter.new
+        inner.write_uint32_field(1, @function_reference)
+        if ot = @output_type
+          inner.write_message_field(3, ot.to_proto)
+        end
+        @arguments.each { |arg| inner.write_message_field(4, arg.to_proto) }
+
+        w = ProtoWriter.new
+        w.write_message_field(3, inner.to_slice)
+        w.to_slice
+      end
+
+      def self.from_proto_inner(bytes : Bytes) : ScalarFunctionExpression
+        fn_ref = 0_u32
+        args = [] of FunctionArgument
+        legacy_args = [] of FunctionArgument
+        out_type : SubstraitType? = nil
+
+        r = ProtoReader.new(bytes)
+        r.each_field do |fn, wt|
+          case fn
+          when 1 then fn_ref = r.read_uint32
+          when 2 then legacy_args << FunctionArgument.new(value: Expression.from_proto(r.read_bytes))
+          when 3 then out_type = SubstraitType.from_proto(r.read_bytes)
+          when 4 then args << FunctionArgument.from_proto(r.read_bytes)
+          else        r.skip(wt)
+          end
+        end
+        new(fn_ref, args.empty? ? legacy_args : args, out_type)
+      end
+    end
+
+    class CastExpression < Expression
+      getter target_type : SubstraitType
+      getter input : Expression
+      getter failure_behavior : FailureBehavior
+
+      def initialize(
+        @target_type : SubstraitType,
+        @input : Expression,
+        @failure_behavior : FailureBehavior = FailureBehavior::ThrowException,
+      )
+      end
+
+      def to_proto : Bytes
+        inner = ProtoWriter.new
+        inner.write_message_field(1, @target_type.to_proto)
+        inner.write_message_field(2, @input.to_proto)
+        inner.write_int32_field(3, @failure_behavior.value)
+
+        w = ProtoWriter.new
+        w.write_message_field(11, inner.to_slice)
+        w.to_slice
+      end
+
+      def self.from_proto_inner(bytes : Bytes) : CastExpression
+        ty : SubstraitType? = nil
+        inp : Expression? = nil
+        fb = FailureBehavior::Unspecified
+        r = ProtoReader.new(bytes)
+        r.each_field do |fn, wt|
+          case fn
+          when 1 then ty = SubstraitType.from_proto(r.read_bytes)
+          when 2 then inp = Expression.from_proto(r.read_bytes)
+          when 3 then fb = FailureBehavior.from_value?(r.read_int32) || FailureBehavior::Unspecified
+          else        r.skip(wt)
+          end
+        end
+        new(
+          ty || raise(Error.new("Cast missing target type")),
+          inp || raise(Error.new("Cast missing input expression")),
+          fb
+        )
+      end
+    end
+
+    struct IfClause
+      getter if_expr : Expression
+      getter then_expr : Expression
+
+      def initialize(@if_expr : Expression, @then_expr : Expression)
+      end
+
+      def to_proto : Bytes
+        w = ProtoWriter.new
+        w.write_message_field(1, @if_expr.to_proto)
+        w.write_message_field(2, @then_expr.to_proto)
+        w.to_slice
+      end
+
+      def self.from_proto(bytes : Bytes) : IfClause
+        cond : Expression? = nil
+        then_e : Expression? = nil
+        r = ProtoReader.new(bytes)
+        r.each_field do |fn, wt|
+          case fn
+          when 1 then cond = Expression.from_proto(r.read_bytes)
+          when 2 then then_e = Expression.from_proto(r.read_bytes)
+          else        r.skip(wt)
+          end
+        end
+        new(
+          cond || raise(Error.new("IfClause missing condition")),
+          then_e || raise(Error.new("IfClause missing then expression"))
+        )
+      end
+    end
+
+    class IfThenExpression < Expression
+      getter ifs : Array(IfClause)
+      getter else_expr : Expression?
+
+      def initialize(@ifs : Array(IfClause), @else_expr : Expression? = nil)
+      end
+
+      def to_proto : Bytes
+        inner = ProtoWriter.new
+        @ifs.each { |ic| inner.write_message_field(1, ic.to_proto) }
+        if el = @else_expr
+          inner.write_message_field(2, el.to_proto)
+        end
+
+        w = ProtoWriter.new
+        w.write_message_field(6, inner.to_slice)
+        w.to_slice
+      end
+
+      def self.from_proto_inner(bytes : Bytes) : IfThenExpression
+        ifs = [] of IfClause
+        else_e : Expression? = nil
+        r = ProtoReader.new(bytes)
+        r.each_field do |fn, wt|
+          case fn
+          when 1 then ifs << IfClause.from_proto(r.read_bytes)
+          when 2 then else_e = Expression.from_proto(r.read_bytes)
+          else        r.skip(wt)
+          end
+        end
+        new(ifs, else_e)
+      end
+    end
+
+    struct SortField
+      getter expr : Expression
+      getter direction : SortDirection
+
+      def initialize(@expr : Expression, @direction : SortDirection = SortDirection::AscNullsLast)
+      end
+
+      def to_proto : Bytes
+        w = ProtoWriter.new
+        w.write_message_field(1, @expr.to_proto)
+        w.write_int32_field(2, @direction.value, emit_default: true)
+        w.to_slice
+      end
+
+      def self.from_proto(bytes : Bytes) : SortField
+        ex : Expression? = nil
+        dir = SortDirection::AscNullsLast
+        r = ProtoReader.new(bytes)
+        r.each_field do |fn, wt|
+          case fn
+          when 1 then ex = Expression.from_proto(r.read_bytes)
+          when 2 then dir = SortDirection.from_value?(r.read_int32) || SortDirection::AscNullsLast
+          else        r.skip(wt)
+          end
+        end
+        new(ex || raise(Error.new("SortField missing expr")), dir)
+      end
+    end
+
+    struct AggregateFunction
+      getter function_reference : UInt32
+      getter arguments : Array(FunctionArgument)
+      getter sorts : Array(SortField)
+      getter phase : AggregationPhase
+      getter output_type : SubstraitType?
+      getter invocation : AggregationInvocation
+
+      def initialize(
+        @function_reference : UInt32,
+        @arguments : Array(FunctionArgument) = [] of FunctionArgument,
+        @sorts : Array(SortField) = [] of SortField,
+        @phase : AggregationPhase = AggregationPhase::InitialToResult,
+        @output_type : SubstraitType? = nil,
+        @invocation : AggregationInvocation = AggregationInvocation::All,
+      )
+      end
+
+      def to_proto : Bytes
+        w = ProtoWriter.new
+        w.write_uint32_field(1, @function_reference)
+        @sorts.each { |s| w.write_message_field(3, s.to_proto) }
+        w.write_int32_field(4, @phase.value)
+        if ot = @output_type
+          w.write_message_field(5, ot.to_proto)
+        end
+        w.write_int32_field(6, @invocation.value)
+        @arguments.each { |a| w.write_message_field(7, a.to_proto) }
+        w.to_slice
+      end
+
+      def self.from_proto(bytes : Bytes) : AggregateFunction
+        fn_ref = 0_u32
+        args = [] of FunctionArgument
+        legacy_args = [] of FunctionArgument
+        sorts = [] of SortField
+        phase = AggregationPhase::InitialToResult
+        out_type : SubstraitType? = nil
+        invocation = AggregationInvocation::All
+
+        r = ProtoReader.new(bytes)
+        r.each_field do |fn, wt|
+          case fn
+          when 1 then fn_ref = r.read_uint32
+          when 2 then legacy_args << FunctionArgument.new(value: Expression.from_proto(r.read_bytes))
+          when 3 then sorts << SortField.from_proto(r.read_bytes)
+          when 4 then phase = AggregationPhase.from_value?(r.read_int32) || AggregationPhase::Unspecified
+          when 5 then out_type = SubstraitType.from_proto(r.read_bytes)
+          when 6 then invocation = AggregationInvocation.from_value?(r.read_int32) || AggregationInvocation::Unspecified
+          when 7 then args << FunctionArgument.from_proto(r.read_bytes)
+          else        r.skip(wt)
+          end
+        end
+        new(fn_ref, args.empty? ? legacy_args : args, sorts, phase, out_type, invocation)
+      end
+    end
+
+    # ------------------------------------------------------------------
+    # Substrait Relations (`substrait/algebra.proto`)
+    # ------------------------------------------------------------------
+    struct RelCommon
+      getter emit_output_mapping : Array(Int32)?
+
+      def initialize(@emit_output_mapping : Array(Int32)? = nil)
+      end
+
+      def self.direct : RelCommon
+        new(nil)
+      end
+
+      def self.emit(mapping : Array(Int32)) : RelCommon
+        new(mapping)
+      end
+
+      def to_proto : Bytes
+        w = ProtoWriter.new
+        if mapping = @emit_output_mapping
+          em = ProtoWriter.new
+          em.write_packed_int32_field(1, mapping)
+          w.write_message_field(2, em.to_slice)
+        else
+          w.write_message_field(1, Bytes.empty)
+        end
+        w.to_slice
+      end
+
+      def self.from_proto(bytes : Bytes) : RelCommon
+        mapping : Array(Int32)? = nil
+        r = ProtoReader.new(bytes)
+        r.each_field do |fn, wt|
+          case fn
+          when 1
+            r.skip(wt)
+            mapping = nil
+          when 2
+            arr = [] of Int32
+            er = ProtoReader.new(r.read_bytes)
+            er.each_field do |efn, ewt|
+              efn == 1 ? er.read_packed_int32(ewt, arr) : er.skip(ewt)
+            end
+            mapping = arr
+          else
+            r.skip(wt)
+          end
+        end
+        new(mapping)
+      end
+    end
+
+    enum SubstraitJoinType : Int32
+      Unspecified = 0
+      Inner       = 1
+      Outer       = 2
+      Left        = 3
+      Right       = 4
+      LeftSemi    = 5
+      LeftAnti    = 6
+    end
+
+    struct AggregateGrouping
+      getter grouping_expressions : Array(Expression)
+      getter expression_references : Array(Int32)
+
+      def initialize(
+        @grouping_expressions : Array(Expression) = [] of Expression,
+        @expression_references : Array(Int32) = [] of Int32,
+      )
+      end
+
+      def to_proto : Bytes
+        w = ProtoWriter.new
+        @grouping_expressions.each { |e| w.write_message_field(1, e.to_proto) }
+        w.write_packed_int32_field(2, @expression_references) unless @expression_references.empty?
+        w.to_slice
+      end
+
+      def self.from_proto(bytes : Bytes) : AggregateGrouping
+        exprs = [] of Expression
+        refs = [] of Int32
+        r = ProtoReader.new(bytes)
+        r.each_field do |fn, wt|
+          case fn
+          when 1 then exprs << Expression.from_proto(r.read_bytes)
+          when 2 then r.read_packed_int32(wt, refs)
+          else        r.skip(wt)
+          end
+        end
+        new(exprs, refs)
+      end
+    end
+
+    struct AggregateMeasure
+      getter measure : AggregateFunction
+      getter filter : Expression?
+
+      def initialize(@measure : AggregateFunction, @filter : Expression? = nil)
+      end
+
+      def to_proto : Bytes
+        w = ProtoWriter.new
+        w.write_message_field(1, @measure.to_proto)
+        if f = @filter
+          w.write_message_field(2, f.to_proto)
+        end
+        w.to_slice
+      end
+
+      def self.from_proto(bytes : Bytes) : AggregateMeasure
+        meas : AggregateFunction? = nil
+        filt : Expression? = nil
+        r = ProtoReader.new(bytes)
+        r.each_field do |fn, wt|
+          case fn
+          when 1 then meas = AggregateFunction.from_proto(r.read_bytes)
+          when 2 then filt = Expression.from_proto(r.read_bytes)
+          else        r.skip(wt)
+          end
+        end
+        new(meas || raise(Error.new("AggregateRel.Measure missing measure")), filt)
+      end
+    end
+
+    abstract class Rel
+      getter common : RelCommon
+
+      def initialize(@common : RelCommon = RelCommon.direct)
+      end
+
+      abstract def to_proto : Bytes
+
+      def self.from_proto(bytes : Bytes) : Rel
+        r = ProtoReader.new(bytes)
+        r.each_field do |fn, wt|
+          case fn
+          when 1 then return ReadRel.from_proto_inner(r.read_bytes)
+          when 2 then return FilterRel.from_proto_inner(r.read_bytes)
+          when 3 then return FetchRel.from_proto_inner(r.read_bytes)
+          when 4 then return AggregateRel.from_proto_inner(r.read_bytes)
+          when 5 then return SortRel.from_proto_inner(r.read_bytes)
+          when 6 then return JoinRel.from_proto_inner(r.read_bytes)
+          when 7 then return ProjectRel.from_proto_inner(r.read_bytes)
+          else        r.skip(wt)
+          end
+        end
+        raise UnsupportedError.new("Unsupported or empty substrait.Rel variant")
+      end
+    end
+
+    class ReadRel < Rel
+      getter base_schema : NamedStruct
+      getter filter : Expression?
+      getter best_effort_filter : Expression?
+      getter projection : MaskExpression?
+      getter named_table : Array(String)?
+      getter? virtual_table : Bool
+
+      def initialize(
+        @base_schema : NamedStruct,
+        @named_table : Array(String)? = nil,
+        @filter : Expression? = nil,
+        @projection : MaskExpression? = nil,
+        @virtual_table : Bool = false,
+        common : RelCommon = RelCommon.direct,
+        @best_effort_filter : Expression? = nil,
+      )
+        super(common)
+      end
+
+      def to_proto : Bytes
+        inner = ProtoWriter.new
+        inner.write_message_field(1, @common.to_proto)
+        inner.write_message_field(2, @base_schema.to_proto)
+        if f = @filter
+          inner.write_message_field(3, f.to_proto)
+        end
+        if p = @projection
+          inner.write_message_field(4, p.to_proto)
+        end
+        if @virtual_table
+          inner.write_message_field(5, Bytes.empty)
+        elsif nt = @named_table
+          nt_w = ProtoWriter.new
+          nt.each { |part| nt_w.write_string_field_always(1, part) }
+          inner.write_message_field(7, nt_w.to_slice)
+        end
+        if bf = @best_effort_filter
+          inner.write_message_field(11, bf.to_proto)
+        end
+
+        w = ProtoWriter.new
+        w.write_message_field(1, inner.to_slice)
+        w.to_slice
+      end
+
+      def self.from_proto_inner(bytes : Bytes) : ReadRel
+        common = RelCommon.direct
+        base = NamedStruct.new
+        filt : Expression? = nil
+        best_filt : Expression? = nil
+        proj : MaskExpression? = nil
+        named : Array(String)? = nil
+        virtual = false
+
+        r = ProtoReader.new(bytes)
+        r.each_field do |fn, wt|
+          case fn
+          when 1 then common = RelCommon.from_proto(r.read_bytes)
+          when 2 then base = NamedStruct.from_proto(r.read_bytes)
+          when 3 then filt = Expression.from_proto(r.read_bytes)
+          when 4 then proj = MaskExpression.from_proto(r.read_bytes)
+          when 5
+            r.skip(wt)
+            virtual = true
+          when 7
+            parts = [] of String
+            nr = ProtoReader.new(r.read_bytes)
+            nr.each_field do |nfn, nwt|
+              nfn == 1 ? (parts << nr.read_string) : nr.skip(nwt)
+            end
+            named = parts
+          when 11 then best_filt = Expression.from_proto(r.read_bytes)
+          else
+            r.skip(wt)
+          end
+        end
+        new(base, named, filt, proj, virtual, common, best_filt)
+      end
+    end
+
+    class FilterRel < Rel
+      getter input : Rel
+      getter condition : Expression
+
+      def initialize(@input : Rel, @condition : Expression, common : RelCommon = RelCommon.direct)
+        super(common)
+      end
+
+      def to_proto : Bytes
+        inner = ProtoWriter.new
+        inner.write_message_field(1, @common.to_proto)
+        inner.write_message_field(2, @input.to_proto)
+        inner.write_message_field(3, @condition.to_proto)
+
+        w = ProtoWriter.new
+        w.write_message_field(2, inner.to_slice)
+        w.to_slice
+      end
+
+      def self.from_proto_inner(bytes : Bytes) : FilterRel
+        common = RelCommon.direct
+        inp : Rel? = nil
+        cond : Expression? = nil
+        r = ProtoReader.new(bytes)
+        r.each_field do |fn, wt|
+          case fn
+          when 1 then common = RelCommon.from_proto(r.read_bytes)
+          when 2 then inp = Rel.from_proto(r.read_bytes)
+          when 3 then cond = Expression.from_proto(r.read_bytes)
+          else        r.skip(wt)
+          end
+        end
+        new(
+          inp || raise(Error.new("FilterRel missing input")),
+          cond || raise(Error.new("FilterRel missing condition")),
+          common
+        )
+      end
+    end
+
+    class FetchRel < Rel
+      getter input : Rel
+      getter offset : Int64
+      getter count : Int64
+
+      def initialize(@input : Rel, @offset : Int64 = 0_i64, @count : Int64 = -1_i64, common : RelCommon = RelCommon.direct)
+        super(common)
+      end
+
+      def to_proto : Bytes
+        inner = ProtoWriter.new
+        inner.write_message_field(1, @common.to_proto)
+        inner.write_message_field(2, @input.to_proto)
+        inner.write_int64_field(3, @offset)
+        inner.write_int64_field(4, @count, emit_default: true)
+
+        w = ProtoWriter.new
+        w.write_message_field(3, inner.to_slice)
+        w.to_slice
+      end
+
+      def self.from_proto_inner(bytes : Bytes) : FetchRel
+        common = RelCommon.direct
+        inp : Rel? = nil
+        offset = 0_i64
+        count = 0_i64
+        has_legacy_count = false
+        has_offset_expr = false
+        has_count_expr = false
+        r = ProtoReader.new(bytes)
+        r.each_field do |fn, wt|
+          case fn
+          when 1 then common = RelCommon.from_proto(r.read_bytes)
+          when 2 then inp = Rel.from_proto(r.read_bytes)
+          when 3 then offset = r.read_int64
+          when 4
+            count = r.read_int64
+            has_legacy_count = true
+          when 5
+            has_offset_expr = true
+            offset = extract_int64_expr(Expression.from_proto(r.read_bytes), default_on_null: 0_i64)
+          when 6
+            has_count_expr = true
+            count = extract_int64_expr(Expression.from_proto(r.read_bytes), default_on_null: -1_i64)
+          else
+            r.skip(wt)
+          end
+        end
+        if has_offset_expr && !has_count_expr && !has_legacy_count
+          count = -1_i64
+        end
+        new(inp || raise(Error.new("FetchRel missing input")), offset, count, common)
+      end
+
+      private def self.extract_int64_expr(expr : Expression, default_on_null : Int64) : Int64
+        unless expr.is_a?(LiteralExpression)
+          raise UnsupportedError.new("FetchRel only supports literal offset/count expressions")
+        end
+        case expr.kind
+        when .null? then default_on_null
+        when .i8?   then expr.value.as(Int8).to_i64
+        when .i16?  then expr.value.as(Int16).to_i64
+        when .i32?  then expr.value.as(Int32).to_i64
+        when .i64?  then expr.value.as(Int64)
+        else             raise UnsupportedError.new("FetchRel literal must be an integer, got #{expr.kind}")
+        end
+      end
+    end
+
+    class AggregateRel < Rel
+      getter input : Rel
+      getter groupings : Array(AggregateGrouping)
+      getter measures : Array(AggregateMeasure)
+      getter grouping_expressions : Array(Expression)
+
+      def initialize(
+        @input : Rel,
+        @groupings : Array(AggregateGrouping) = [] of AggregateGrouping,
+        @measures : Array(AggregateMeasure) = [] of AggregateMeasure,
+        @grouping_expressions : Array(Expression) = [] of Expression,
+        common : RelCommon = RelCommon.direct,
+      )
+        super(common)
+      end
+
+      def to_proto : Bytes
+        inner = ProtoWriter.new
+        inner.write_message_field(1, @common.to_proto)
+        inner.write_message_field(2, @input.to_proto)
+        @groupings.each { |g| inner.write_message_field(3, g.to_proto) }
+        @measures.each { |m| inner.write_message_field(4, m.to_proto) }
+        @grouping_expressions.each { |ge| inner.write_message_field(5, ge.to_proto) }
+
+        w = ProtoWriter.new
+        w.write_message_field(4, inner.to_slice)
+        w.to_slice
+      end
+
+      def self.from_proto_inner(bytes : Bytes) : AggregateRel
+        common = RelCommon.direct
+        inp : Rel? = nil
+        groupings = [] of AggregateGrouping
+        measures = [] of AggregateMeasure
+        grouping_exprs = [] of Expression
+
+        r = ProtoReader.new(bytes)
+        r.each_field do |fn, wt|
+          case fn
+          when 1 then common = RelCommon.from_proto(r.read_bytes)
+          when 2 then inp = Rel.from_proto(r.read_bytes)
+          when 3 then groupings << AggregateGrouping.from_proto(r.read_bytes)
+          when 4 then measures << AggregateMeasure.from_proto(r.read_bytes)
+          when 5 then grouping_exprs << Expression.from_proto(r.read_bytes)
+          else        r.skip(wt)
+          end
+        end
+        new(inp || raise(Error.new("AggregateRel missing input")), groupings, measures, grouping_exprs, common)
+      end
+    end
+
+    class SortRel < Rel
+      getter input : Rel
+      getter sorts : Array(SortField)
+
+      def initialize(@input : Rel, @sorts : Array(SortField), common : RelCommon = RelCommon.direct)
+        super(common)
+      end
+
+      def to_proto : Bytes
+        inner = ProtoWriter.new
+        inner.write_message_field(1, @common.to_proto)
+        inner.write_message_field(2, @input.to_proto)
+        @sorts.each { |s| inner.write_message_field(3, s.to_proto) }
+
+        w = ProtoWriter.new
+        w.write_message_field(5, inner.to_slice)
+        w.to_slice
+      end
+
+      def self.from_proto_inner(bytes : Bytes) : SortRel
+        common = RelCommon.direct
+        inp : Rel? = nil
+        sorts = [] of SortField
+        r = ProtoReader.new(bytes)
+        r.each_field do |fn, wt|
+          case fn
+          when 1 then common = RelCommon.from_proto(r.read_bytes)
+          when 2 then inp = Rel.from_proto(r.read_bytes)
+          when 3 then sorts << SortField.from_proto(r.read_bytes)
+          else        r.skip(wt)
+          end
+        end
+        new(inp || raise(Error.new("SortRel missing input")), sorts, common)
+      end
+    end
+
+    class JoinRel < Rel
+      getter left : Rel
+      getter right : Rel
+      getter expression : Expression?
+      getter post_join_filter : Expression?
+      getter join_type : SubstraitJoinType
+
+      def initialize(
+        @left : Rel,
+        @right : Rel,
+        @expression : Expression? = nil,
+        @post_join_filter : Expression? = nil,
+        @join_type : SubstraitJoinType = SubstraitJoinType::Inner,
+        common : RelCommon = RelCommon.direct,
+      )
+        super(common)
+      end
+
+      def to_proto : Bytes
+        inner = ProtoWriter.new
+        inner.write_message_field(1, @common.to_proto)
+        inner.write_message_field(2, @left.to_proto)
+        inner.write_message_field(3, @right.to_proto)
+        if ex = @expression
+          inner.write_message_field(4, ex.to_proto)
+        end
+        if pf = @post_join_filter
+          inner.write_message_field(5, pf.to_proto)
+        end
+        inner.write_int32_field(6, @join_type.value)
+
+        w = ProtoWriter.new
+        w.write_message_field(6, inner.to_slice)
+        w.to_slice
+      end
+
+      def self.from_proto_inner(bytes : Bytes) : JoinRel
+        common = RelCommon.direct
+        left : Rel? = nil
+        right : Rel? = nil
+        expr : Expression? = nil
+        post : Expression? = nil
+        jtype = SubstraitJoinType::Unspecified
+
+        r = ProtoReader.new(bytes)
+        r.each_field do |fn, wt|
+          case fn
+          when 1 then common = RelCommon.from_proto(r.read_bytes)
+          when 2 then left = Rel.from_proto(r.read_bytes)
+          when 3 then right = Rel.from_proto(r.read_bytes)
+          when 4 then expr = Expression.from_proto(r.read_bytes)
+          when 5 then post = Expression.from_proto(r.read_bytes)
+          when 6 then jtype = SubstraitJoinType.from_value?(r.read_int32) || SubstraitJoinType::Unspecified
+          else        r.skip(wt)
+          end
+        end
+        new(
+          left || raise(Error.new("JoinRel missing left")),
+          right || raise(Error.new("JoinRel missing right")),
+          expr,
+          post,
+          jtype,
+          common
+        )
+      end
+    end
+
+    class ProjectRel < Rel
+      getter input : Rel
+      getter expressions : Array(Expression)
+
+      def initialize(@input : Rel, @expressions : Array(Expression), common : RelCommon = RelCommon.direct)
+        super(common)
+      end
+
+      def to_proto : Bytes
+        inner = ProtoWriter.new
+        inner.write_message_field(1, @common.to_proto)
+        inner.write_message_field(2, @input.to_proto)
+        @expressions.each { |e| inner.write_message_field(3, e.to_proto) }
+
+        w = ProtoWriter.new
+        w.write_message_field(7, inner.to_slice)
+        w.to_slice
+      end
+
+      def self.from_proto_inner(bytes : Bytes) : ProjectRel
+        common = RelCommon.direct
+        inp : Rel? = nil
+        exprs = [] of Expression
+        r = ProtoReader.new(bytes)
+        r.each_field do |fn, wt|
+          case fn
+          when 1 then common = RelCommon.from_proto(r.read_bytes)
+          when 2 then inp = Rel.from_proto(r.read_bytes)
+          when 3 then exprs << Expression.from_proto(r.read_bytes)
+          else        r.skip(wt)
+          end
+        end
+        new(inp || raise(Error.new("ProjectRel missing input")), exprs, common)
+      end
+    end
+
+    struct RelRoot
+      getter input : Rel
+      getter names : Array(String)
+
+      def initialize(@input : Rel, @names : Array(String) = [] of String)
+      end
+
+      def to_proto : Bytes
+        w = ProtoWriter.new
+        w.write_message_field(1, @input.to_proto)
+        @names.each { |n| w.write_string_field_always(2, n) }
+        w.to_slice
+      end
+
+      def self.from_proto(bytes : Bytes) : RelRoot
+        inp : Rel? = nil
+        names = [] of String
+        r = ProtoReader.new(bytes)
+        r.each_field do |fn, wt|
+          case fn
+          when 1 then inp = Rel.from_proto(r.read_bytes)
+          when 2 then names << r.read_string
+          else        r.skip(wt)
+          end
+        end
+        new(inp || raise(Error.new("RelRoot missing input")), names)
+      end
+    end
+
+    struct PlanRel
+      getter rel : Rel?
+      getter root : RelRoot?
+
+      def initialize(@rel : Rel? = nil, @root : RelRoot? = nil)
+      end
+
+      def to_proto : Bytes
+        w = ProtoWriter.new
+        if r = @rel
+          w.write_message_field(1, r.to_proto)
+        elsif rt = @root
+          w.write_message_field(2, rt.to_proto)
+        end
+        w.to_slice
+      end
+
+      def self.from_proto(bytes : Bytes) : PlanRel
+        rel : Rel? = nil
+        root : RelRoot? = nil
+        r = ProtoReader.new(bytes)
+        r.each_field do |fn, wt|
+          case fn
+          when 1 then rel = Rel.from_proto(r.read_bytes)
+          when 2 then root = RelRoot.from_proto(r.read_bytes)
+          else        r.skip(wt)
+          end
+        end
+        new(rel, root)
+      end
+    end
+
+    # Structured inspectable representation of `substrait.Plan`.
+    class SubstraitPlan
+      getter version : Version
+      getter extension_uris : Array(SimpleExtensionURI)
+      getter extensions : Array(SimpleExtensionDeclaration)
+      getter relations : Array(PlanRel)
+      getter expected_type_urls : Array(String)
+      property enhancement_type_url : String?
+      property enhancement_value : Bytes?
+      property optimizations : Array(ProtoAny)
+
+      def initialize(
+        @version : Version = Version.new,
+        @extension_uris : Array(SimpleExtensionURI) = [] of SimpleExtensionURI,
+        @extensions : Array(SimpleExtensionDeclaration) = [] of SimpleExtensionDeclaration,
+        @relations : Array(PlanRel) = [] of PlanRel,
+        @expected_type_urls : Array(String) = [] of String,
+        @enhancement_type_url : String? = nil,
+        @enhancement_value : Bytes? = nil,
+        @optimizations : Array(ProtoAny) = [] of ProtoAny,
+      )
+      end
+
+      def advanced_extensions : AdvancedExtension?
+        return nil if @enhancement_type_url.nil? && @enhancement_value.nil? && @optimizations.empty?
+        enh = if @enhancement_type_url || @enhancement_value
+                ProtoAny.new(@enhancement_type_url || "", @enhancement_value || Bytes.empty)
+              else
+                nil
+              end
+        AdvancedExtension.new(@optimizations, enh)
+      end
+
+      def advanced_extensions=(ext : AdvancedExtension?) : Nil
+        if ext
+          @optimizations = ext.optimizations
+          if enh = ext.enhancement
+            @enhancement_type_url = enh.type_url
+            @enhancement_value = enh.value
+          else
+            @enhancement_type_url = nil
+            @enhancement_value = nil
+          end
+        else
+          @optimizations = [] of ProtoAny
+          @enhancement_type_url = nil
+          @enhancement_value = nil
+        end
+      end
+
+      def function_names : Array(String)
+        @extensions.compact_map { |ext| ext.extension_function.try(&.name) }
+      end
+
+      def type_names : Array(String)
+        @extensions.compact_map { |ext| ext.extension_type.try(&.name) }
+      end
+
+      def to_protobuf : Bytes
+        w = ProtoWriter.new
+        @extension_uris.each { |u| w.write_message_field(1, u.to_proto) }
+        @extensions.each { |e| w.write_message_field(2, e.to_proto) }
+        @relations.each { |rel| w.write_message_field(3, rel.to_proto) }
+        if adv = advanced_extensions
+          w.write_message_field(4, adv.to_proto)
+        end
+        @expected_type_urls.each { |url| w.write_string_field(5, url) }
+        w.write_message_field(6, @version.to_proto)
+        w.to_slice
+      end
+
+      def self.from_protobuf(bytes : Bytes) : SubstraitPlan
+        version = Version.new(0_u32, 0_u32, 0_u32, "", "")
+        uris = [] of SimpleExtensionURI
+        exts = [] of SimpleExtensionDeclaration
+        rels = [] of PlanRel
+        urls = [] of String
+        enh_type_url : String? = nil
+        enh_value : Bytes? = nil
+        opts = [] of ProtoAny
+
+        r = ProtoReader.new(bytes)
+        r.each_field do |fn, wt|
+          case fn
+          when 1 then uris << SimpleExtensionURI.from_proto(r.read_bytes)
+          when 2 then exts << SimpleExtensionDeclaration.from_proto(r.read_bytes)
+          when 3 then rels << PlanRel.from_proto(r.read_bytes)
+          when 4
+            adv = AdvancedExtension.from_proto(r.read_bytes)
+            opts = adv.optimizations
+            if enh = adv.enhancement
+              enh_type_url = enh.type_url
+              enh_value = enh.value
+            end
+          when 5 then urls << r.read_string
+          when 6 then version = Version.from_proto(r.read_bytes)
+          else        r.skip(wt)
+          end
+        end
+        new(version, uris, exts, rels, urls, enh_type_url, enh_value, opts)
+      end
+    end
+
+    # ------------------------------------------------------------------
+    # Querious <-> Substrait Plan Codec
+    # ------------------------------------------------------------------
+    class Codec
+      # Encodes a `LogicalPlan` into an inspectable `SubstraitPlan`.
+      def self.to_plan_message(plan : LogicalPlan) : SubstraitPlan
+        Encoder.new.encode(plan)
+      end
+
+      # Encodes a `LogicalPlan` directly into Substrait Protobuf wire bytes.
+      def self.encode(plan : LogicalPlan) : Bytes
+        to_plan_message(plan).to_protobuf
+      end
+
+      # Decodes a `SubstraitPlan` back into a `LogicalPlan` bound to `session`.
+      def self.from_plan_message(plan_msg : SubstraitPlan, session : Session) : LogicalPlan
+        Decoder.new(plan_msg, session).decode
+      end
+
+      # Decodes Substrait Protobuf wire bytes into a `LogicalPlan` bound to `session`.
+      def self.decode(bytes : Bytes, session : Session) : LogicalPlan
+        from_plan_message(SubstraitPlan.from_protobuf(bytes), session)
+      end
+
+      # ----------------------------------------------------------------
+      # Encoder: Querious::LogicalPlan -> SubstraitPlan
+      # ----------------------------------------------------------------
+      private class Encoder
+        @uri_anchors = {} of String => UInt32
+        @extension_uris = [] of SimpleExtensionURI
+        @fn_anchors = {} of {String, String} => UInt32
+        @type_anchors = {} of {String, String} => UInt32
+        @extensions = [] of SimpleExtensionDeclaration
+        @next_anchor = 1_u32
+
+        def encode(plan : LogicalPlan) : SubstraitPlan
+          root_rel = encode_rel(plan)
+          root = RelRoot.new(root_rel, plan.schema.column_names)
+          SubstraitPlan.new(
+            version: Version.new,
+            extension_uris: @extension_uris,
+            extensions: @extensions,
+            relations: [PlanRel.new(root: root)]
+          )
+        end
+
+        private def intern_uri(uri : String) : UInt32
+          @uri_anchors[uri]? || begin
+            anchor = (@extension_uris.size + 1).to_u32
+            @uri_anchors[uri] = anchor
+            @extension_uris << SimpleExtensionURI.new(anchor, uri)
+            anchor
+          end
+        end
+
+        private def intern_function(uri : String, name : String) : UInt32
+          key = {uri, name}
+          @fn_anchors[key]? || begin
+            uri_ref = intern_uri(uri)
+            anchor = @next_anchor
+            @next_anchor += 1_u32
+            @fn_anchors[key] = anchor
+            @extensions << SimpleExtensionDeclaration.for_function(uri_ref, anchor, name)
+            anchor
+          end
+        end
+
+        private def intern_type(uri : String, name : String) : UInt32
+          key = {uri, name}
+          @type_anchors[key]? || begin
+            uri_ref = intern_uri(uri)
+            anchor = @next_anchor
+            @next_anchor += 1_u32
+            @type_anchors[key] = anchor
+            @extensions << SimpleExtensionDeclaration.for_type(uri_ref, anchor, name)
+            anchor
+          end
+        end
+
+        private def encode_rel(plan : LogicalPlan) : Rel
+          case plan
+          when Plan::TableScan
+            encode_table_scan(plan)
+          when Plan::EmptyRelation
+            base = encode_schema(plan.schema)
+            ReadRel.new(base_schema: base, virtual_table: true)
+          when Plan::Filter
+            inp = encode_rel(plan.input)
+            cond = encode_expr(plan.predicate, plan.input.schema)
+            FilterRel.new(inp, cond)
+          when Plan::Projection
+            encode_projection(plan)
+          when Plan::Aggregate
+            encode_aggregate(plan)
+          when Plan::Join
+            encode_join(plan)
+          when Plan::Sort
+            encode_sort(plan)
+          when Plan::Limit
+            inp = encode_rel(plan.input)
+            FetchRel.new(inp, offset: plan.skip, count: plan.fetch || -1_i64)
+          else
+            raise UnsupportedError.new("Substrait encoder does not support #{plan.class}")
+          end
+        end
+
+        private def encode_table_scan(plan : Plan::TableScan) : Rel
+          provider_schema = plan.provider.schema
+          base = encode_schema(provider_schema)
+          table_parts = plan.table_name.split('.')
+
+          filter_expr = if combined = LogicalExpr.combine_conjuncts(plan.filters)
+                          encode_expr(combined, provider_schema)
+                        else
+                          nil
+                        end
+
+          proj_mask = if proj = plan.projection
+                        MaskExpression.new(proj)
+                      else
+                        nil
+                      end
+
+          read : Rel = ReadRel.new(
+            base_schema: base,
+            named_table: table_parts,
+            filter: filter_expr,
+            projection: proj_mask
+          )
+          if f = plan.fetch
+            FetchRel.new(read, offset: 0_i64, count: f)
+          else
+            read
+          end
+        end
+
+        private def encode_projection(plan : Plan::Projection) : Rel
+          inp_rel = encode_rel(plan.input)
+          in_schema = plan.input.schema
+          in_width = in_schema.size
+
+          # Substrait ProjectRel appends `expressions` after input columns;
+          # RelCommon.Emit selects exactly the projected expressions `[in_width ... in_width + m]`.
+          exprs = plan.exprs.map { |e| encode_expr(e, in_schema) }
+          mapping = Array(Int32).new(exprs.size) { |i| in_width + i }
+          ProjectRel.new(inp_rel, exprs, RelCommon.emit(mapping))
+        end
+
+        private def encode_aggregate(plan : Plan::Aggregate) : Rel
+          if plan.window
+            raise UnsupportedError.new("Substrait AggregateRel does not support streaming Tumble/Hop windows")
+          end
+          inp_rel = encode_rel(plan.input)
+          in_schema = plan.input.schema
+
+          groupings = if plan.group_exprs.empty?
+                        [] of AggregateGrouping
+                      else
+                        g_exprs = plan.group_exprs.map { |g| encode_expr(g, in_schema) }
+                        [AggregateGrouping.new(g_exprs)]
+                      end
+
+          measures = plan.aggr_exprs.map do |a|
+            unwrapped = a.is_a?(AliasExpr) ? a.expr.as(AggregateExpr) : a.as(AggregateExpr)
+            agg_fn = encode_aggregate_function(unwrapped, in_schema)
+            AggregateMeasure.new(agg_fn)
+          end
+
+          AggregateRel.new(inp_rel, groupings, measures)
+        end
+
+        private def encode_aggregate_function(expr : AggregateExpr, schema : Columnar::Schema) : AggregateFunction
+          uri, fn_name = case expr.func
+                         when .sum?       then {URI_AGG_ARITHMETIC, "sum"}
+                         when .avg?       then {URI_AGG_ARITHMETIC, "avg"}
+                         when .min?       then {URI_AGG_ARITHMETIC, "min"}
+                         when .max?       then {URI_AGG_ARITHMETIC, "max"}
+                         when .count_all? then {URI_AGG_GENERIC, "count"}
+                         when .count?     then {URI_AGG_GENERIC, "count"}
+                         when .first?     then {URI_AGG_GENERIC, "first"}
+                         when .last?      then {URI_AGG_GENERIC, "last"}
+                         else                  raise UnsupportedError.new("Unsupported aggregate function #{expr.func}")
+                         end
+          fn_ref = intern_function(uri, fn_name)
+          args = if operand = expr.expr
+                   [FunctionArgument.new(value: encode_expr(operand, schema))]
+                 else
+                   [] of FunctionArgument
+                 end
+          out_dt = expr.data_type(schema)
+          out_type = encode_type(out_dt, nullable: expr.nullable?(schema))
+          AggregateFunction.new(
+            function_reference: fn_ref,
+            arguments: args,
+            phase: AggregationPhase::InitialToResult,
+            output_type: out_type,
+            invocation: AggregationInvocation::All
+          )
+        end
+
+        private def encode_join(plan : Plan::Join) : Rel
+          left_rel = encode_rel(plan.left)
+          right_rel = encode_rel(plan.right)
+          left_width = plan.left.schema.size
+
+          eq_ref = intern_function(URI_COMPARISON, "equal")
+          bool_type = encode_type(Columnar::DataType.boolean, nullable: true)
+
+          conjuncts = plan.on.map do |lk, rk|
+            l_idx = plan.left.schema.index_of(lk)
+            r_idx = left_width + plan.right.schema.index_of(rk)
+            ScalarFunctionExpression.new(
+              eq_ref,
+              [
+                FunctionArgument.new(value: FieldReferenceExpression.new(l_idx)),
+                FunctionArgument.new(value: FieldReferenceExpression.new(r_idx)),
+              ],
+              bool_type
+            ).as(Expression)
+          end
+
+          join_expr = conjuncts[0]
+          if conjuncts.size > 1
+            and_ref = intern_function(URI_BOOLEAN, "and")
+            (1...conjuncts.size).each do |i|
+              join_expr = ScalarFunctionExpression.new(
+                and_ref,
+                [
+                  FunctionArgument.new(value: join_expr),
+                  FunctionArgument.new(value: conjuncts[i]),
+                ],
+                bool_type
+              )
+            end
+          end
+
+          jtype = case plan.join_type
+                  when .inner?     then SubstraitJoinType::Inner
+                  when .full?      then SubstraitJoinType::Outer
+                  when .left?      then SubstraitJoinType::Left
+                  when .right?     then SubstraitJoinType::Right
+                  when .left_semi? then SubstraitJoinType::LeftSemi
+                  when .left_anti? then SubstraitJoinType::LeftAnti
+                  else                  raise UnsupportedError.new("Unsupported JoinType #{plan.join_type}")
+                  end
+
+          JoinRel.new(left_rel, right_rel, expression: join_expr, join_type: jtype)
+        end
+
+        private def encode_sort(plan : Plan::Sort) : Rel
+          inp_rel = encode_rel(plan.input)
+          in_schema = plan.input.schema
+          sorts = plan.exprs.map do |se|
+            dir = if se.asc?
+                    se.nulls_first? ? SortDirection::AscNullsFirst : SortDirection::AscNullsLast
+                  else
+                    se.nulls_first? ? SortDirection::DescNullsFirst : SortDirection::DescNullsLast
+                  end
+            SortField.new(encode_expr(se.expr, in_schema), dir)
+          end
+          SortRel.new(inp_rel, sorts)
+        end
+
+        private def encode_expr(expr : LogicalExpr, schema : Columnar::Schema) : Expression
+          case expr
+          when AliasExpr
+            encode_expr(expr.expr, schema)
+          when ColumnExpr
+            idx = schema.index_of(expr.name)
+            FieldReferenceExpression.new(idx)
+          when LiteralExpr
+            encode_literal(expr.value)
+          when BinaryExpr
+            encode_binary(expr, schema)
+          when NotExpr
+            fn_ref = intern_function(URI_BOOLEAN, "not")
+            out_type = encode_type(Columnar::DataType.boolean, nullable: expr.nullable?(schema))
+            ScalarFunctionExpression.new(
+              fn_ref,
+              [FunctionArgument.new(value: encode_expr(expr.expr, schema))],
+              out_type
+            )
+          when IsNullExpr
+            fn_name = expr.negated? ? "is_not_null" : "is_null"
+            fn_ref = intern_function(URI_COMPARISON, fn_name)
+            out_type = encode_type(Columnar::DataType.boolean, nullable: false)
+            ScalarFunctionExpression.new(
+              fn_ref,
+              [FunctionArgument.new(value: encode_expr(expr.expr, schema))],
+              out_type
+            )
+          when CastExpr
+            target = encode_type(expr.target_type, nullable: expr.nullable?(schema))
+            fb = expr.strict? ? FailureBehavior::ThrowException : FailureBehavior::ReturnNull
+            CastExpression.new(target, encode_expr(expr.expr, schema), fb)
+          when CaseExpr
+            clauses = expr.branches.map do |cond, val|
+              IfClause.new(encode_expr(cond, schema), encode_expr(val, schema))
+            end
+            else_e = expr.else_expr.try { |e| encode_expr(e, schema) }
+            IfThenExpression.new(clauses, else_e)
+          when ScalarUdfExpr
+            fn_ref = intern_function(URI_QUERIOUS_UDFS, expr.udf.name.downcase)
+            args = expr.args.map { |a| FunctionArgument.new(value: encode_expr(a, schema)) }
+            out_type = encode_type(expr.data_type(schema), nullable: expr.nullable?(schema))
+            ScalarFunctionExpression.new(fn_ref, args, out_type)
+          else
+            raise UnsupportedError.new("Substrait encoder does not support expression #{expr.class}")
+          end
+        end
+
+        private def encode_binary(expr : BinaryExpr, schema : Columnar::Schema) : Expression
+          uri, fn_name = case expr.op
+                         when .eq?  then {URI_COMPARISON, "equal"}
+                         when .neq? then {URI_COMPARISON, "not_equal"}
+                         when .lt?  then {URI_COMPARISON, "lt"}
+                         when .lte? then {URI_COMPARISON, "lte"}
+                         when .gt?  then {URI_COMPARISON, "gt"}
+                         when .gte? then {URI_COMPARISON, "gte"}
+                         when .and? then {URI_BOOLEAN, "and"}
+                         when .or?  then {URI_BOOLEAN, "or"}
+                         when .add? then {URI_ARITHMETIC, "add"}
+                         when .sub? then {URI_ARITHMETIC, "subtract"}
+                         when .mul? then {URI_ARITHMETIC, "multiply"}
+                         when .div? then {URI_ARITHMETIC, "divide"}
+                         else            raise UnsupportedError.new("Unsupported BinaryOp #{expr.op}")
+                         end
+          fn_ref = intern_function(uri, fn_name)
+          out_dt = expr.data_type(schema)
+          out_type = encode_type(out_dt, nullable: expr.nullable?(schema))
+          ScalarFunctionExpression.new(
+            fn_ref,
+            [
+              FunctionArgument.new(value: encode_expr(expr.left, schema)),
+              FunctionArgument.new(value: encode_expr(expr.right, schema)),
+            ],
+            out_type
+          )
+        end
+
+        private def encode_literal(sv : ScalarValue) : LiteralExpression
+          val = sv.value
+          if val.nil?
+            return LiteralExpression.new(
+              LiteralKind::Null,
+              nil,
+              null_type: encode_type(sv.data_type, nullable: true),
+              nullable: true
+            )
+          end
+
+          case sv.data_type.kind
+          when .boolean?
+            LiteralExpression.new(LiteralKind::Boolean, val.as(Bool))
+          when .int8?
+            LiteralExpression.new(LiteralKind::I8, val.as(Int8))
+          when .int16?
+            LiteralExpression.new(LiteralKind::I16, val.as(Int16))
+          when .int32?
+            LiteralExpression.new(LiteralKind::I32, val.as(Int32))
+          when .int64?
+            LiteralExpression.new(LiteralKind::I64, val.as(Int64))
+          when .uint8?
+            tref = intern_type(URI_QUERIOUS_TYPES, "u8")
+            LiteralExpression.new(LiteralKind::UserDefined, val.as(UInt8).to_u64, type_reference: tref)
+          when .uint16?
+            tref = intern_type(URI_QUERIOUS_TYPES, "u16")
+            LiteralExpression.new(LiteralKind::UserDefined, val.as(UInt16).to_u64, type_reference: tref)
+          when .uint32?
+            tref = intern_type(URI_QUERIOUS_TYPES, "u32")
+            LiteralExpression.new(LiteralKind::UserDefined, val.as(UInt32).to_u64, type_reference: tref)
+          when .uint64?
+            tref = intern_type(URI_QUERIOUS_TYPES, "u64")
+            LiteralExpression.new(LiteralKind::UserDefined, val.as(UInt64), type_reference: tref)
+          when .float32?
+            LiteralExpression.new(LiteralKind::FP32, val.as(Float32))
+          when .float64?
+            LiteralExpression.new(LiteralKind::FP64, val.as(Float64))
+          when .utf8_view?
+            LiteralExpression.new(LiteralKind::String, val.as(String))
+          when .binary_view?
+            LiteralExpression.new(LiteralKind::Binary, val.as(String).to_slice)
+          when .date32?
+            LiteralExpression.new(LiteralKind::Date, val.as(Int32))
+          when .timestamp?
+            prec = time_unit_to_precision(sv.data_type.time_unit || Columnar::TimeUnit::Nanosecond)
+            kind = sv.data_type.timezone ? LiteralKind::PrecisionTimestampTZ : LiteralKind::PrecisionTimestamp
+            LiteralExpression.new(kind, val.as(Int64), precision: prec)
+          else
+            raise UnsupportedError.new("Substrait literal encoding not supported for #{sv.data_type}")
+          end
+        end
+
+        private def encode_schema(schema : Columnar::Schema) : NamedStruct
+          names = schema.fields.map(&.name)
+          types = schema.fields.map { |f| encode_type(f.data_type, nullable: f.nullable?) }
+          NamedStruct.new(names, types, Nullability::Required)
+        end
+
+        private def encode_type(dt : Columnar::DataType, nullable : Bool) : SubstraitType
+          nullability = nullable ? Nullability::Nullable : Nullability::Required
+          case dt.kind
+          when .boolean?     then SubstraitType.new(TypeTag::Boolean, nullability)
+          when .int8?        then SubstraitType.new(TypeTag::I8, nullability)
+          when .int16?       then SubstraitType.new(TypeTag::I16, nullability)
+          when .int32?       then SubstraitType.new(TypeTag::I32, nullability)
+          when .int64?       then SubstraitType.new(TypeTag::I64, nullability)
+          when .float32?     then SubstraitType.new(TypeTag::FP32, nullability)
+          when .float64?     then SubstraitType.new(TypeTag::FP64, nullability)
+          when .utf8_view?   then SubstraitType.new(TypeTag::String, nullability)
+          when .binary_view? then SubstraitType.new(TypeTag::Binary, nullability)
+          when .date32?      then SubstraitType.new(TypeTag::Date, nullability)
+          when .timestamp?
+            prec = time_unit_to_precision(dt.time_unit || Columnar::TimeUnit::Nanosecond)
+            if tz = dt.timezone
+              if tz == "UTC"
+                SubstraitType.new(TypeTag::PrecisionTimestampTZ, nullability, precision: prec)
+              else
+                tref = intern_type(URI_QUERIOUS_TYPES, "timestamp_tz:#{prec}:#{tz}")
+                SubstraitType.new(TypeTag::UserDefined, nullability, type_reference: tref)
+              end
+            else
+              SubstraitType.new(TypeTag::PrecisionTimestamp, nullability, precision: prec)
+            end
+          when .uint8?
+            tref = intern_type(URI_QUERIOUS_TYPES, "u8")
+            SubstraitType.new(TypeTag::UserDefined, nullability, type_reference: tref)
+          when .uint16?
+            tref = intern_type(URI_QUERIOUS_TYPES, "u16")
+            SubstraitType.new(TypeTag::UserDefined, nullability, type_reference: tref)
+          when .uint32?
+            tref = intern_type(URI_QUERIOUS_TYPES, "u32")
+            SubstraitType.new(TypeTag::UserDefined, nullability, type_reference: tref)
+          when .uint64?
+            tref = intern_type(URI_QUERIOUS_TYPES, "u64")
+            SubstraitType.new(TypeTag::UserDefined, nullability, type_reference: tref)
+          when .null?
+            tref = intern_type(URI_QUERIOUS_TYPES, "null")
+            SubstraitType.new(TypeTag::UserDefined, Nullability::Nullable, type_reference: tref)
+          when .duration?
+            unit = dt.time_unit || Columnar::TimeUnit::Nanosecond
+            suffix = case unit
+                     when .second?      then "s"
+                     when .millisecond? then "ms"
+                     when .microsecond? then "us"
+                     else                    "ns"
+                     end
+            tref = intern_type(URI_QUERIOUS_TYPES, "duration_#{suffix}")
+            SubstraitType.new(TypeTag::UserDefined, nullability, type_reference: tref)
+          else
+            raise UnsupportedError.new("Substrait type encoding not supported for #{dt}")
+          end
+        end
+
+        private def time_unit_to_precision(unit : Columnar::TimeUnit) : Int32
+          case unit
+          when .second?      then 0
+          when .millisecond? then 3
+          when .microsecond? then 6
+          when .nanosecond?  then 9
+          else                    9
+          end
+        end
+      end
+
+      # ----------------------------------------------------------------
+      # Built-in Vectorized Scalar UDFs for DataFusion 54 Compatibility
+      # ----------------------------------------------------------------
+      private module BuiltinUdfs
+        def self.get?(name : String) : ScalarUDF?
+          case name
+          when "like"
+            BlockScalarUDF.new("like", Columnar::DataType.boolean) { |args, pool| eval_like(args, pool, case_insensitive: false) }
+          when "ilike"
+            BlockScalarUDF.new("ilike", Columnar::DataType.boolean) { |args, pool| eval_like(args, pool, case_insensitive: true) }
+          when "contains"
+            BlockScalarUDF.new("contains", Columnar::DataType.boolean) { |args, pool| eval_str_pred(args, pool) { |s, p| s.includes?(p) } }
+          when "starts_with"
+            BlockScalarUDF.new("starts_with", Columnar::DataType.boolean) { |args, pool| eval_str_pred(args, pool) { |s, p| s.starts_with?(p) } }
+          when "ends_with"
+            BlockScalarUDF.new("ends_with", Columnar::DataType.boolean) { |args, pool| eval_str_pred(args, pool) { |s, p| s.ends_with?(p) } }
+          when "regexp_like"
+            BlockScalarUDF.new("regexp_like", Columnar::DataType.boolean) { |args, pool| eval_regexp_like(args, pool) }
+          when "lower"
+            BlockScalarUDF.new("lower", Columnar::DataType.utf8_view) { |args, pool| eval_str_map(args, pool, &.downcase) }
+          when "upper"
+            BlockScalarUDF.new("upper", Columnar::DataType.utf8_view) { |args, pool| eval_str_map(args, pool, &.upcase) }
+          when "length", "char_length", "character_length"
+            BlockScalarUDF.new(name, Columnar::DataType.int64) { |args, pool| eval_str_len(args, pool, bytes: false) }
+          when "octet_length"
+            BlockScalarUDF.new("octet_length", Columnar::DataType.int64) { |args, pool| eval_str_len(args, pool, bytes: true) }
+          when "abs"
+            DynamicNumericUDF.new("abs") { |v| v.abs }
+          when "ceil"
+            BlockScalarUDF.new("ceil", Columnar::DataType.float64) { |args, pool| eval_float_unary(args, pool, &.ceil) }
+          when "floor"
+            BlockScalarUDF.new("floor", Columnar::DataType.float64) { |args, pool| eval_float_unary(args, pool, &.floor) }
+          when "round"
+            BlockScalarUDF.new("round", Columnar::DataType.float64) { |args, pool| eval_round(args, pool) }
+          when "exp"
+            BlockScalarUDF.new("exp", Columnar::DataType.float64) { |args, pool| eval_float_unary(args, pool) { |v| Math.exp(v) } }
+          when "mod", "modulus"
+            BlockScalarUDF.new("mod", Columnar::DataType.int64) { |args, pool| eval_mod(args, pool) }
+          when "least"
+            DynamicNumericUDF.new("least", variadic_min: true) { |v| v }
+          when "greatest"
+            DynamicNumericUDF.new("greatest", variadic_max: true) { |v| v }
+          when "date_bin"
+            DateBinUDF.new
+          else
+            nil
+          end
+        end
+
+        def self.read_string_at(arr : Columnar::ColumnArray, idx : Int32) : String?
+          col, row = arr.is_a?(Columnar::ConstantArray) ? {arr.value, 0} : {arr, idx}
+          return nil if col.null?(row)
+          col.as(Columnar::Utf8ViewArray)[row]
+        end
+
+        def self.read_float_at(arr : Columnar::ColumnArray, idx : Int32) : Float64?
+          col, row = arr.is_a?(Columnar::ConstantArray) ? {arr.value, 0} : {arr, idx}
+          return nil if col.null?(row)
+          case col
+          when Columnar::Int8Array    then col[row].not_nil!.to_f64
+          when Columnar::Int16Array   then col[row].not_nil!.to_f64
+          when Columnar::Int32Array   then col[row].not_nil!.to_f64
+          when Columnar::Int64Array   then col[row].not_nil!.to_f64
+          when Columnar::UInt8Array   then col[row].not_nil!.to_f64
+          when Columnar::UInt16Array  then col[row].not_nil!.to_f64
+          when Columnar::UInt32Array  then col[row].not_nil!.to_f64
+          when Columnar::UInt64Array  then col[row].not_nil!.to_f64
+          when Columnar::Float32Array then col[row].not_nil!.to_f64
+          when Columnar::Float64Array then col[row].not_nil!
+          else                             raise TypeError.new("Expected numeric array, got #{col.class}")
+          end
+        end
+
+        def self.read_int64_at(arr : Columnar::ColumnArray, idx : Int32) : Int64?
+          col, row = arr.is_a?(Columnar::ConstantArray) ? {arr.value, 0} : {arr, idx}
+          return nil if col.null?(row)
+          case col
+          when Columnar::Int8Array   then col[row].not_nil!.to_i64
+          when Columnar::Int16Array  then col[row].not_nil!.to_i64
+          when Columnar::Int32Array  then col[row].not_nil!.to_i64
+          when Columnar::Int64Array  then col[row].not_nil!
+          when Columnar::UInt8Array  then col[row].not_nil!.to_i64
+          when Columnar::UInt16Array then col[row].not_nil!.to_i64
+          when Columnar::UInt32Array then col[row].not_nil!.to_i64
+          when Columnar::UInt64Array then col[row].not_nil!.to_i64!
+          else                            raise TypeError.new("Expected integer array, got #{col.class}")
+          end
+        end
+
+        private def self.compile_like_regex(pattern : String, case_insensitive : Bool, escape : Char? = '\\') : Regex
+          sb = String::Builder.new
+          sb << "\\A"
+          i = 0
+          chars = pattern.chars
+          while i < chars.size
+            ch = chars[i]
+            if escape && ch == escape && i + 1 < chars.size
+              sb << Regex.escape(chars[i + 1].to_s)
+              i += 2
+            elsif ch == '%'
+              sb << ".*"
+              i += 1
+            elsif ch == '_'
+              sb << '.'
+              i += 1
+            else
+              sb << Regex.escape(ch.to_s)
+              i += 1
+            end
+          end
+          sb << "\\z"
+          opts = Regex::Options::MATCH_INVALID_UTF | Regex::Options::MULTILINE
+          opts |= Regex::Options::IGNORE_CASE if case_insensitive
+          Regex.new(sb.to_s, opts)
+        end
+
+        private def self.eval_like(args : Array(Columnar::ColumnArray), pool : Columnar::MemoryPool, case_insensitive : Bool) : Columnar::ColumnArray
+          len = args[0].length
+          esc : Char? = if args.size >= 3
+            read_string_at(args[2], 0).try(&.chars.first?)
+          else
+            '\\'
+          end
+          cached_pat : String? = nil
+          cached_re : Regex? = nil
+          if args[1].is_a?(Columnar::ConstantArray)
+            if p = read_string_at(args[1], 0)
+              cached_pat = p
+              cached_re = compile_like_regex(p, case_insensitive, esc)
+            end
+          end
+          result = Array(Bool?).new(len) do |i|
+            s = read_string_at(args[0], i)
+            p = cached_pat || read_string_at(args[1], i)
+            if s.nil? || p.nil?
+              nil
+            else
+              re = cached_re || compile_like_regex(p, case_insensitive, esc)
+              !re.match(s).nil?
+            end
+          end
+          Columnar::BooleanArray.from_nullable(result, pool: pool)
+        end
+
+        private def self.eval_str_pred(args : Array(Columnar::ColumnArray), pool : Columnar::MemoryPool, & : String, String -> Bool) : Columnar::ColumnArray
+          len = args[0].length
+          result = Array(Bool?).new(len) do |i|
+            s = read_string_at(args[0], i)
+            p = read_string_at(args[1], i)
+            (s.nil? || p.nil?) ? nil : yield(s, p)
+          end
+          Columnar::BooleanArray.from_nullable(result, pool: pool)
+        end
+
+        private def self.eval_regexp_like(args : Array(Columnar::ColumnArray), pool : Columnar::MemoryPool) : Columnar::ColumnArray
+          len = args[0].length
+          flags = args.size >= 3 ? (read_string_at(args[2], 0) || "") : ""
+          opts = Regex::Options::None
+          opts |= Regex::Options::IGNORE_CASE if flags.includes?('i')
+          opts |= Regex::Options::MULTILINE if flags.includes?('s')
+          cached_re : Regex? = nil
+          if args[1].is_a?(Columnar::ConstantArray)
+            if p = read_string_at(args[1], 0)
+              cached_re = Regex.new(p, opts)
+            end
+          end
+          result = Array(Bool?).new(len) do |i|
+            s = read_string_at(args[0], i)
+            p = read_string_at(args[1], i)
+            if s.nil? || p.nil?
+              nil
+            else
+              re = cached_re || Regex.new(p, opts)
+              !re.match(s).nil?
+            end
+          end
+          Columnar::BooleanArray.from_nullable(result, pool: pool)
+        end
+
+        private def self.eval_str_map(args : Array(Columnar::ColumnArray), pool : Columnar::MemoryPool, & : String -> String) : Columnar::ColumnArray
+          len = args[0].length
+          result = Array(String?).new(len) do |i|
+            s = read_string_at(args[0], i)
+            s.nil? ? nil : yield(s)
+          end
+          Columnar::Utf8ViewArray.from_nullable(result, pool: pool)
+        end
+
+        private def self.eval_str_len(args : Array(Columnar::ColumnArray), pool : Columnar::MemoryPool, bytes : Bool) : Columnar::ColumnArray
+          len = args[0].length
+          result = Array(Int64?).new(len) do |i|
+            s = read_string_at(args[0], i)
+            s.nil? ? nil : (bytes ? s.bytesize.to_i64 : s.size.to_i64)
+          end
+          Columnar::Int64Array.from_nullable(result, pool: pool)
+        end
+
+        private def self.eval_float_unary(args : Array(Columnar::ColumnArray), pool : Columnar::MemoryPool, & : Float64 -> Float64) : Columnar::ColumnArray
+          len = args[0].length
+          result = Array(Float64?).new(len) do |i|
+            v = read_float_at(args[0], i)
+            v.nil? ? nil : yield(v)
+          end
+          Columnar::Float64Array.from_nullable(result, pool: pool)
+        end
+
+        private def self.eval_round(args : Array(Columnar::ColumnArray), pool : Columnar::MemoryPool) : Columnar::ColumnArray
+          len = args[0].length
+          result = Array(Float64?).new(len) do |i|
+            v = read_float_at(args[0], i)
+            if v.nil?
+              nil
+            elsif args.size >= 2
+              digits = read_int64_at(args[1], i) || 0_i64
+              v.round(digits.to_i32)
+            else
+              v.round
+            end
+          end
+          Columnar::Float64Array.from_nullable(result, pool: pool)
+        end
+
+        private def self.eval_mod(args : Array(Columnar::ColumnArray), pool : Columnar::MemoryPool) : Columnar::ColumnArray
+          len = args[0].length
+          result = Array(Int64?).new(len) do |i|
+            a = read_int64_at(args[0], i)
+            b = read_int64_at(args[1], i)
+            (a.nil? || b.nil? || b == 0_i64) ? nil : (a % b)
+          end
+          Columnar::Int64Array.from_nullable(result, pool: pool)
+        end
+
+        class DynamicNumericUDF
+          include ScalarUDF
+
+          getter name : String
+
+          def initialize(
+            @name : String,
+            @variadic_min : Bool = false,
+            @variadic_max : Bool = false,
+            &block : Float64 -> Float64
+          )
+            @fn = block
+          end
+
+          def return_type(arg_types : Array(Columnar::DataType)) : Columnar::DataType
+            return Columnar::DataType.float64 if arg_types.empty?
+            dt = arg_types[0]
+            arg_types[1..].each { |t| dt = TypeCoercion.common_type(dt, t) }
+            dt
+          end
+
+          def invoke(args : Array(Columnar::ColumnArray), pool : Columnar::MemoryPool) : Columnar::ColumnArray
+            len = args[0].length
+            dt = args[0].data_type
+            args[1..].each { |a| dt = TypeCoercion.common_type(dt, a.data_type) }
+            if dt.kind.int64? || dt.kind.int32? || dt.kind.int16? || dt.kind.int8?
+              out_i = Array(Int64?).new(len) do |i|
+                if @variadic_min || @variadic_max
+                  best : Int64? = nil
+                  args.each do |a|
+                    if v = BuiltinUdfs.read_int64_at(a, i)
+                      best = if b = best
+                               @variadic_min ? Math.min(b, v) : Math.max(b, v)
+                             else
+                               v
+                             end
+                    end
+                  end
+                  best
+                else
+                  v = BuiltinUdfs.read_int64_at(args[0], i)
+                  v.nil? ? nil : v.abs
+                end
+              end
+              Columnar::Int64Array.from_nullable(out_i, pool: pool, data_type: dt.kind.int64? ? dt : Columnar::DataType.int64)
+            else
+              out_f = Array(Float64?).new(len) do |i|
+                if @variadic_min || @variadic_max
+                  best : Float64? = nil
+                  args.each do |a|
+                    if v = BuiltinUdfs.read_float_at(a, i)
+                      best = if b = best
+                               @variadic_min ? Math.min(b, v) : Math.max(b, v)
+                             else
+                               v
+                             end
+                    end
+                  end
+                  best
+                else
+                  v = BuiltinUdfs.read_float_at(args[0], i)
+                  v.nil? ? nil : @fn.call(v)
+                end
+              end
+              Columnar::Float64Array.from_nullable(out_f, pool: pool)
+            end
+          end
+        end
+
+        class DateBinUDF
+          include ScalarUDF
+
+          def name : String
+            "date_bin"
+          end
+
+          def return_type(arg_types : Array(Columnar::DataType)) : Columnar::DataType
+            arg_types[1]? || Columnar::DataType.timestamp(Columnar::TimeUnit::Nanosecond)
+          end
+
+          def invoke(args : Array(Columnar::ColumnArray), pool : Columnar::MemoryPool) : Columnar::ColumnArray
+            len = args[1].length
+            out_dt = args[1].data_type
+            result = Array(Int64?).new(len) do |i|
+              stride = BuiltinUdfs.read_int64_at(args[0], i)
+              source = BuiltinUdfs.read_int64_at(args[1], i)
+              origin = args.size >= 3 ? (BuiltinUdfs.read_int64_at(args[2], i) || 0_i64) : 0_i64
+              if stride.nil? || source.nil? || stride <= 0_i64
+                nil
+              else
+                diff = source - origin
+                bucket = (diff >= 0_i64 ? diff // stride : -((-diff + stride - 1_i64) // stride))
+                origin + bucket * stride
+              end
+            end
+            Columnar::Int64Array.from_nullable(result, pool: pool, data_type: out_dt)
+          end
+        end
+      end
+
+      # ----------------------------------------------------------------
+      # Decoder: SubstraitPlan -> Querious::LogicalPlan
+      # ----------------------------------------------------------------
+      private class Decoder
+        @plan : SubstraitPlan
+        @session : Session
+        @functions = {} of UInt32 => String
+        @types = {} of UInt32 => String
+        @type_variations = {} of UInt32 => String
+
+        def initialize(@plan : SubstraitPlan, @session : Session)
+          @plan.extensions.each do |decl|
+            if ef = decl.extension_function
+              @functions[ef.function_anchor] = ef.name
+            elsif et = decl.extension_type
+              @types[et.type_anchor] = et.name
+            elsif etv = decl.extension_type_variation
+              @type_variations[etv.type_variation_anchor] = etv.name
+            end
+          end
+        end
+
+        def decode : LogicalPlan
+          raise Error.new("Substrait Plan contains no relations") if @plan.relations.empty?
+          plan_rel = @plan.relations[0]
+          if root = plan_rel.root
+            lp = decode_rel(root.input)
+            apply_root_names(lp, root.names)
+          elsif rel = plan_rel.rel
+            decode_rel(rel)
+          else
+            raise Error.new("Substrait PlanRel contains neither rel nor root")
+          end
+        end
+
+        private def apply_root_names(plan : LogicalPlan, names : Array(String)) : LogicalPlan
+          return plan if names.empty? || names.size != plan.schema.size
+          current_names = plan.schema.column_names
+          return plan if current_names == names
+
+          if plan.is_a?(Plan::Projection)
+            renamed = plan.exprs.map_with_index do |expr, i|
+              unwrapped = expr.is_a?(AliasExpr) ? expr.expr : expr
+              unwrapped.output_name == names[i] ? unwrapped : AliasExpr.new(unwrapped, names[i]).as(LogicalExpr)
+            end
+            return Plan::Projection.new(plan.input, renamed)
+          end
+
+          proj_exprs = plan.schema.fields.map_with_index do |f, i|
+            col = ColumnExpr.new(f.name)
+            f.name == names[i] ? col.as(LogicalExpr) : AliasExpr.new(col, names[i]).as(LogicalExpr)
+          end
+          Plan::Projection.new(plan, proj_exprs)
+        end
+
+        private def apply_common_emit(plan : LogicalPlan, common : RelCommon) : LogicalPlan
+          mapping = common.emit_output_mapping
+          return plan unless mapping
+          return plan if mapping.size == plan.schema.size && mapping.each_with_index.all? { |v, i| v == i }
+
+          used = Set(String).new
+          exprs = mapping.map_with_index do |col_idx, pos|
+            base_name = plan.schema[col_idx].name
+            col = ColumnExpr.new(base_name)
+            if used.includes?(base_name)
+              unique = "#{base_name}_#{pos}"
+              used << unique
+              AliasExpr.new(col, unique).as(LogicalExpr)
+            else
+              used << base_name
+              col.as(LogicalExpr)
+            end
+          end
+          Plan::Projection.new(plan, exprs)
+        end
+
+        private def decode_rel(rel : Rel) : LogicalPlan
+          case rel
+          when ReadRel
+            decode_read(rel)
+          when FilterRel
+            inp = decode_rel(rel.input)
+            cond = decode_expr(rel.condition, inp.schema)
+            apply_common_emit(Plan::Filter.new(inp, cond), rel.common)
+          when ProjectRel
+            decode_project(rel)
+          when AggregateRel
+            decode_aggregate(rel)
+          when JoinRel
+            decode_join(rel)
+          when SortRel
+            inp = decode_rel(rel.input)
+            sort_exprs = rel.sorts.map do |sf|
+              asc, nulls_first = case sf.direction
+                                 when .asc_nulls_first?  then {true, true}
+                                 when .asc_nulls_last?   then {true, false}
+                                 when .desc_nulls_first? then {false, true}
+                                 when .desc_nulls_last?  then {false, false}
+                                 else                         {true, false}
+                                 end
+              SortExpr.new(decode_expr(sf.expr, inp.schema), asc: asc, nulls_first: nulls_first)
+            end
+            apply_common_emit(Plan::Sort.new(inp, sort_exprs), rel.common)
+          when FetchRel
+            inp = decode_rel(rel.input)
+            fetch : Int64? = rel.count < 0_i64 ? nil : rel.count
+            apply_common_emit(Plan::Limit.new(inp, skip: rel.offset, fetch: fetch), rel.common)
+          else
+            raise UnsupportedError.new("Substrait decoder does not support #{rel.class}")
+          end
+        end
+
+        private def resolve_named_table(parts : Array(String)) : {TableReference, TableProvider}
+          raise UnsupportedError.new("ReadRel NamedTable has empty names list") if parts.empty?
+
+          full_ref = TableReference.parse(parts.join('.'))
+          begin
+            return {full_ref, @session.resolve_table(full_ref)}
+          rescue ex : SchemaError
+            # DataFusion often emits 2-part or 3-part names (e.g. ["main", "spans"] or
+            # ["sequins", "main", "spans"]). Fall back to schema.table or bare table name
+            # on the session's default catalog/schema when the full qualified path misses.
+            if parts.size >= 3
+              two_part_ref = TableReference.parse("#{parts[-2]}.#{parts[-1]}")
+              begin
+                return {two_part_ref, @session.resolve_table(two_part_ref)}
+              rescue SchemaError
+              end
+            end
+            if parts.size >= 2
+              bare_ref = TableReference.parse(parts.last)
+              return {bare_ref, @session.resolve_table(bare_ref)}
+            end
+            raise ex
+          end
+        end
+
+        private def decode_read(rel : ReadRel) : LogicalPlan
+          if rel.virtual_table?
+            schema = decode_named_struct(rel.base_schema)
+            return apply_common_emit(Plan::EmptyRelation.new(schema), rel.common)
+          end
+
+          parts = rel.named_table || raise UnsupportedError.new("ReadRel must specify NamedTable or VirtualTable")
+          ref, provider = resolve_named_table(parts)
+
+          proj = rel.projection.try(&.fields)
+          filters = [] of Expression
+          if f = rel.filter
+            filters << f
+          end
+          if bf = rel.best_effort_filter
+            filters << bf
+          end
+
+          plan : LogicalPlan = if !filters.empty?
+            # Filter is evaluated against the full base table schema before projection.
+            full_scan = Plan::TableScan.new(ref.to_s, provider)
+            decoded_preds = filters.map { |f| decode_expr(f, full_scan.schema) }
+            combined_pred = LogicalExpr.combine_conjuncts(decoded_preds).not_nil!
+            filtered = Plan::Filter.new(full_scan, combined_pred)
+            if proj
+              proj_exprs = proj.map { |i| ColumnExpr.new(filtered.schema[i].name).as(LogicalExpr) }
+              Plan::Projection.new(filtered, proj_exprs)
+            else
+              filtered
+            end
+          else
+            Plan::TableScan.new(ref.to_s, provider, projection: proj)
+          end
+
+          apply_common_emit(plan, rel.common)
+        end
+
+        private def decode_project(rel : ProjectRel) : LogicalPlan
+          inp = decode_rel(rel.input)
+          in_schema = inp.schema
+
+          # Substrait ProjectRel raw output is `[input_cols..., expressions...]`.
+          all_exprs = Array(LogicalExpr).new(in_schema.size + rel.expressions.size)
+          in_schema.fields.each { |f| all_exprs << ColumnExpr.new(f.name) }
+          rel.expressions.each { |e| all_exprs << decode_expr(e, in_schema) }
+
+          selected = if mapping = rel.common.emit_output_mapping
+                       mapping.map { |idx| all_exprs[idx] }
+                     else
+                       all_exprs
+                     end
+
+          # Ensure unique column names so parent positional FieldReferences resolve unambiguously.
+          deduped = deduplicate_expr_names(selected)
+          Plan::Projection.new(inp, deduped)
+        end
+
+        private def decode_aggregate(rel : AggregateRel) : LogicalPlan
+          inp = decode_rel(rel.input)
+          in_schema = inp.schema
+
+          group_exprs = [] of LogicalExpr
+          if grp = rel.groupings.first?
+            if !grp.expression_references.empty?
+              grp.expression_references.each do |idx|
+                group_exprs << decode_expr(rel.grouping_expressions[idx], in_schema)
+              end
+            elsif !grp.grouping_expressions.empty?
+              grp.grouping_expressions.each { |ge| group_exprs << decode_expr(ge, in_schema) }
+            end
+          elsif !rel.grouping_expressions.empty?
+            rel.grouping_expressions.each { |ge| group_exprs << decode_expr(ge, in_schema) }
+          end
+
+          used = Set(String).new
+          deduped_groups = group_exprs.map_with_index do |ge, i|
+            name = ge.output_name
+            if used.includes?(name)
+              unique = "#{name}_#{i}"
+              used << unique
+              AliasExpr.new(ge, unique).as(LogicalExpr)
+            else
+              used << name
+              ge
+            end
+          end
+
+          aggr_exprs = rel.measures.map_with_index do |m, i|
+            agg = decode_aggregate_function(m.measure, in_schema, m.filter)
+            name = agg.output_name
+            if used.includes?(name)
+              unique = "#{name}_#{i}"
+              used << unique
+              AliasExpr.new(agg, unique).as(LogicalExpr)
+            else
+              used << name
+              agg.as(LogicalExpr)
+            end
+          end
+
+          agg_plan = Plan::Aggregate.new(inp, deduped_groups, aggr_exprs)
+          apply_common_emit(agg_plan, rel.common)
+        end
+
+        private def decode_aggregate_function(
+          af : AggregateFunction,
+          schema : Columnar::Schema,
+          filter : Expression? = nil,
+        ) : AggregateExpr
+          raw_name = lookup_function_name(af.function_reference)
+          base_name = base_function_name(raw_name)
+          args = af.arguments.compact_map { |a| a.value.try { |v| decode_expr(v, schema) } }
+          filt_expr = filter.try { |f| decode_expr(f, schema) }
+
+          apply_filter = ->(operand : LogicalExpr) : LogicalExpr {
+            if f = filt_expr
+              null_lit = LiteralExpr.new(ScalarValue.null(operand.data_type(schema))).as(LogicalExpr)
+              CaseExpr.new([{f, operand}], null_lit).as(LogicalExpr)
+            else
+              operand
+            end
+          }
+
+          case base_name
+          when "count"
+            is_count_all = args.empty? || (args.size == 1 && args[0].is_a?(LiteralExpr) && !args[0].as(LiteralExpr).value.null?)
+            if is_count_all
+              if f = filt_expr
+                one_lit = LiteralExpr.new(ScalarValue.from(1_i64)).as(LogicalExpr)
+                null_lit = LiteralExpr.new(ScalarValue.null(Columnar::DataType.int64)).as(LogicalExpr)
+                AggregateExpr.new(AggregateFunc::Count, CaseExpr.new([{f, one_lit}], null_lit))
+              else
+                AggregateExpr.new(AggregateFunc::CountAll, nil)
+              end
+            else
+              AggregateExpr.new(AggregateFunc::Count, apply_filter.call(args[0]))
+            end
+          when "sum"
+            AggregateExpr.new(AggregateFunc::Sum, apply_filter.call(args[0]))
+          when "min"
+            AggregateExpr.new(AggregateFunc::Min, apply_filter.call(args[0]))
+          when "max"
+            AggregateExpr.new(AggregateFunc::Max, apply_filter.call(args[0]))
+          when "avg", "mean"
+            AggregateExpr.new(AggregateFunc::Avg, apply_filter.call(args[0]))
+          when "median"
+            AggregateExpr.new(AggregateFunc::Percentile, apply_filter.call(args[0]), quantile: 0.5)
+          when "approx_percentile_cont", "percentile_cont"
+            q = 0.5
+            if args.size >= 2 && args[1].is_a?(LiteralExpr)
+              raw_q = args[1].as(LiteralExpr).value.value
+              case raw_q
+              when Float64 then q = raw_q
+              when Float32 then q = raw_q.to_f64
+              when Int64   then q = raw_q.to_f64
+              when Int32   then q = raw_q.to_f64
+              end
+            end
+            AggregateExpr.new(AggregateFunc::Percentile, apply_filter.call(args[0]), quantile: q)
+          when "first", "first_value", "any_value"
+            AggregateExpr.new(AggregateFunc::First, apply_filter.call(args[0]))
+          when "last", "last_value"
+            AggregateExpr.new(AggregateFunc::Last, apply_filter.call(args[0]))
+          else
+            raise UnsupportedError.new("Unsupported Substrait aggregate function #{raw_name.inspect}")
+          end
+        end
+
+        private def decode_join(rel : JoinRel) : LogicalPlan
+          left = decode_rel(rel.left)
+          right = decode_rel(rel.right)
+          left_width = left.schema.size
+
+          jtype = case rel.join_type
+                  when .inner?     then JoinType::Inner
+                  when .outer?     then JoinType::Full
+                  when .left?      then JoinType::Left
+                  when .right?     then JoinType::Right
+                  when .left_semi? then JoinType::LeftSemi
+                  when .left_anti? then JoinType::LeftAnti
+                  else                  raise UnsupportedError.new("Unsupported Substrait JoinType #{rel.join_type}")
+                  end
+
+          on_pairs = [] of {String, String}
+          residual = [] of Expression
+
+          if expr = rel.expression
+            extract_equi_join_pairs(expr, left, right, left_width, on_pairs, residual)
+          end
+
+          raise UnsupportedError.new("Substrait JoinRel requires at least one equi-join condition") if on_pairs.empty?
+
+          joined : LogicalPlan = Plan::Join.new(left, right, on_pairs, jtype)
+
+          residual.each do |res_expr|
+            joined = Plan::Filter.new(joined, decode_expr(res_expr, joined.schema))
+          end
+          if pf = rel.post_join_filter
+            joined = Plan::Filter.new(joined, decode_expr(pf, joined.schema))
+          end
+
+          apply_common_emit(joined, rel.common)
+        end
+
+        private def extract_equi_join_pairs(
+          expr : Expression,
+          left : LogicalPlan,
+          right : LogicalPlan,
+          left_width : Int32,
+          on_pairs : Array({String, String}),
+          residual : Array(Expression),
+        ) : Nil
+          if expr.is_a?(ScalarFunctionExpression)
+            base = base_function_name(lookup_function_name(expr.function_reference))
+            if base == "and" && expr.arguments.size >= 2
+              vals = expr.arguments.compact_map(&.value)
+              if vals.size == expr.arguments.size
+                vals.each { |v| extract_equi_join_pairs(v, left, right, left_width, on_pairs, residual) }
+                return
+              end
+            elsif base == "equal" && expr.arguments.size == 2
+              lhs = expr.arguments[0].value
+              rhs = expr.arguments[1].value
+              if lhs.is_a?(FieldReferenceExpression) && rhs.is_a?(FieldReferenceExpression)
+                li = lhs.field_index
+                ri = rhs.field_index
+                if li < left_width && ri >= left_width
+                  on_pairs << {left.schema[li].name, right.schema[ri - left_width].name}
+                  return
+                elsif ri < left_width && li >= left_width
+                  on_pairs << {left.schema[ri].name, right.schema[li - left_width].name}
+                  return
+                end
+              end
+            end
+          end
+          residual << expr
+        end
+
+        private def decode_expr(expr : Expression, schema : Columnar::Schema) : LogicalExpr
+          case expr
+          when FieldReferenceExpression
+            ColumnExpr.new(schema[expr.field_index].name)
+          when LiteralExpression
+            LiteralExpr.new(decode_literal(expr))
+          when ScalarFunctionExpression
+            decode_scalar_function(expr, schema)
+          when CastExpression
+            target = decode_type(expr.target_type)
+            strict = expr.failure_behavior != FailureBehavior::ReturnNull
+            CastExpr.new(decode_expr(expr.input, schema), target, strict)
+          when IfThenExpression
+            branches = Array({LogicalExpr, LogicalExpr}).new(expr.ifs.size)
+            expr.ifs.each do |ic|
+              branches << {decode_expr(ic.if_expr, schema), decode_expr(ic.then_expr, schema)}
+            end
+            else_e = expr.else_expr.try { |e| decode_expr(e, schema) }
+            CaseExpr.new(branches, else_e)
+          when SingularOrListExpression
+            if expr.options.empty?
+              LiteralExpr.new(ScalarValue.from(false))
+            else
+              val = decode_expr(expr.value, schema)
+              acc : LogicalExpr = BinaryExpr.new(val, BinaryOp::Eq, decode_expr(expr.options[0], schema))
+              (1...expr.options.size).each do |i|
+                acc = BinaryExpr.new(acc, BinaryOp::Or, BinaryExpr.new(val, BinaryOp::Eq, decode_expr(expr.options[i], schema)))
+              end
+              acc
+            end
+          else
+            raise UnsupportedError.new("Substrait decoder does not support expression #{expr.class}")
+          end
+        end
+
+        private def decode_scalar_function(expr : ScalarFunctionExpression, schema : Columnar::Schema) : LogicalExpr
+          raw_name = lookup_function_name(expr.function_reference)
+          base = base_function_name(raw_name)
+          args = Array(LogicalExpr).new(expr.arguments.size)
+          expr.arguments.each do |a|
+            if v = a.value
+              args << decode_expr(v, schema)
+            end
+          end
+
+          case base
+          when "equal", "eq"      then BinaryExpr.new(args[0], BinaryOp::Eq, args[1])
+          when "not_equal", "neq" then BinaryExpr.new(args[0], BinaryOp::Neq, args[1])
+          when "lt"               then BinaryExpr.new(args[0], BinaryOp::Lt, args[1])
+          when "lte"              then BinaryExpr.new(args[0], BinaryOp::Lte, args[1])
+          when "gt"               then BinaryExpr.new(args[0], BinaryOp::Gt, args[1])
+          when "gte"              then BinaryExpr.new(args[0], BinaryOp::Gte, args[1])
+          when "and"
+            return args[0] if args.size == 1
+            acc = args[0]
+            (1...args.size).each { |i| acc = BinaryExpr.new(acc, BinaryOp::And, args[i]) }
+            acc
+          when "or"
+            return args[0] if args.size == 1
+            acc = args[0]
+            (1...args.size).each { |i| acc = BinaryExpr.new(acc, BinaryOp::Or, args[i]) }
+            acc
+          when "xor"
+            BinaryExpr.new(
+              BinaryExpr.new(args[0], BinaryOp::Or, args[1]),
+              BinaryOp::And,
+              NotExpr.new(BinaryExpr.new(args[0], BinaryOp::And, args[1]))
+            )
+          when "add"             then BinaryExpr.new(args[0], BinaryOp::Add, args[1])
+          when "subtract", "sub" then BinaryExpr.new(args[0], BinaryOp::Sub, args[1])
+          when "multiply", "mul" then BinaryExpr.new(args[0], BinaryOp::Mul, args[1])
+          when "divide", "div"   then BinaryExpr.new(args[0], BinaryOp::Div, args[1])
+          when "not"             then NotExpr.new(args[0])
+          when "negate", "neg"   then BinaryExpr.new(LiteralExpr.new(ScalarValue.from(0_i64)), BinaryOp::Sub, args[0])
+          when "is_null"         then IsNullExpr.new(args[0], negated: false)
+          when "is_not_null"     then IsNullExpr.new(args[0], negated: true)
+          when "coalesce"
+            if udf = @session.udf?(base)
+              return ScalarUdfExpr.new(udf, args)
+            end
+            return args[0] if args.size == 1
+            branches = Array({LogicalExpr, LogicalExpr}).new(args.size - 1)
+            (0...(args.size - 1)).each do |i|
+              branches << {IsNullExpr.new(args[i], negated: true).as(LogicalExpr), args[i]}
+            end
+            CaseExpr.new(branches, args.last)
+          when "nullif"
+            if udf = @session.udf?(base)
+              return ScalarUdfExpr.new(udf, args)
+            end
+            null_lit = LiteralExpr.new(ScalarValue.null(args[0].data_type(schema))).as(LogicalExpr)
+            CaseExpr.new([{BinaryExpr.new(args[0], BinaryOp::Eq, args[1]).as(LogicalExpr), null_lit}], args[0])
+          when "not_like"
+            if udf = @session.udf?(base)
+              ScalarUdfExpr.new(udf, args)
+            else
+              like_udf = @session.udf?("like") || BuiltinUdfs.get?("like").not_nil!
+              NotExpr.new(ScalarUdfExpr.new(like_udf, args))
+            end
+          when "not_ilike"
+            if udf = @session.udf?(base)
+              ScalarUdfExpr.new(udf, args)
+            else
+              ilike_udf = @session.udf?("ilike") || BuiltinUdfs.get?("ilike").not_nil!
+              NotExpr.new(ScalarUdfExpr.new(ilike_udf, args))
+            end
+          else
+            if udf = @session.udf?(base) || @session.udf?(raw_name)
+              ScalarUdfExpr.new(udf, args)
+            elsif builtin = BuiltinUdfs.get?(base)
+              ScalarUdfExpr.new(builtin, args)
+            else
+              raise UnsupportedError.new("Unsupported Substrait scalar function #{raw_name.inspect}")
+            end
+          end
+        end
+
+        private def unsigned_variation?(ref : UInt32) : Bool
+          return false if ref == 0_u32
+          if name = @type_variations[ref]?
+            low = name.downcase
+            low.includes?("unsigned") || low == "u8" || low == "u16" || low == "u32" || low == "u64"
+          else
+            # DataFusion's `UNSIGNED_INTEGER_TYPE_VARIATION_REF = 1`
+            ref == 1_u32
+          end
+        end
+
+        private def decode_literal(lit : LiteralExpression) : ScalarValue
+          unsigned = unsigned_variation?(lit.type_variation_reference)
+          case lit.kind
+          when .boolean?
+            ScalarValue.from(lit.value.as(Bool))
+          when .i8?
+            unsigned ? ScalarValue.from(lit.value.as(Int8).to_u8!) : ScalarValue.from(lit.value.as(Int8))
+          when .i16?
+            unsigned ? ScalarValue.from(lit.value.as(Int16).to_u16!) : ScalarValue.from(lit.value.as(Int16))
+          when .i32?
+            unsigned ? ScalarValue.from(lit.value.as(Int32).to_u32!) : ScalarValue.from(lit.value.as(Int32))
+          when .i64?
+            unsigned ? ScalarValue.from(lit.value.as(Int64).to_u64!) : ScalarValue.from(lit.value.as(Int64))
+          when .fp32?
+            ScalarValue.from(lit.value.as(Float32))
+          when .fp64?, .decimal?
+            ScalarValue.from(lit.value.as(Float64))
+          when .string?, .fixed_char?, .var_char?
+            ScalarValue.from(lit.value.as(String))
+          when .binary?, .fixed_binary?, .uuid?
+            ScalarValue.new(Columnar::DataType.binary_view, String.new(lit.value.as(Bytes)))
+          when .date?
+            ScalarValue.new(Columnar::DataType.date32, lit.value.as(Int32))
+          when .time?, .precision_time?
+            ScalarValue.from(lit.value.as(Int64))
+          when .interval_year_to_month?
+            ScalarValue.from(lit.value.as(Int32))
+          when .interval_day_to_second?
+            ScalarValue.new(Columnar::DataType.duration(Columnar::TimeUnit::Nanosecond), lit.value.as(Int64))
+          when .timestamp?
+            ScalarValue.timestamp(lit.value.as(Int64), Columnar::TimeUnit::Microsecond, nil)
+          when .timestamp_tz?
+            ScalarValue.timestamp(lit.value.as(Int64), Columnar::TimeUnit::Microsecond, "UTC")
+          when .precision_timestamp?
+            ScalarValue.timestamp(lit.value.as(Int64), precision_to_time_unit(lit.precision), nil)
+          when .precision_timestamp_tz?
+            ScalarValue.timestamp(lit.value.as(Int64), precision_to_time_unit(lit.precision), "UTC")
+          when .null?
+            dt = lit.null_type ? decode_type(lit.null_type.not_nil!) : Columnar::DataType.null
+            ScalarValue.null(dt)
+          when .empty_list?, .empty_map?
+            ScalarValue.null(Columnar::DataType.null)
+          when .list?, .map?, .struct?, .interval_compound?
+            ScalarValue.new(Columnar::DataType.binary_view, String.new(lit.value.as(Bytes)))
+          when .user_defined?
+            tname = @types[lit.type_reference]? || raise Error.new("Unknown Substrait UserDefined literal type anchor #{lit.type_reference}")
+            uval = lit.value.as(UInt64)
+            case tname
+            when "u8"  then ScalarValue.from(uval.to_u8!)
+            when "u16" then ScalarValue.from(uval.to_u16!)
+            when "u32" then ScalarValue.from(uval.to_u32!)
+            when "u64" then ScalarValue.from(uval)
+            else            raise UnsupportedError.new("Unsupported UserDefined literal type #{tname.inspect}")
+            end
+          else
+            raise UnsupportedError.new("Unsupported Substrait literal kind #{lit.kind}")
+          end
+        end
+
+        private def decode_named_struct(ns : NamedStruct) : Columnar::Schema
+          fields = ns.names.map_with_index do |name, i|
+            st = ns.struct_types[i]
+            Columnar::Field.new(name, decode_type(st), nullable: st.nullable?)
+          end
+          Columnar::Schema.new(fields)
+        end
+
+        private def decode_type(st : SubstraitType) : Columnar::DataType
+          unsigned = unsigned_variation?(st.type_variation_reference)
+          case st.tag
+          when .boolean?
+            Columnar::DataType.boolean
+          when .i8?
+            unsigned ? Columnar::DataType.uint8 : Columnar::DataType.int8
+          when .i16?
+            unsigned ? Columnar::DataType.uint16 : Columnar::DataType.int16
+          when .i32?
+            unsigned ? Columnar::DataType.uint32 : Columnar::DataType.int32
+          when .i64?
+            unsigned ? Columnar::DataType.uint64 : Columnar::DataType.int64
+          when .fp32?
+            Columnar::DataType.float32
+          when .fp64?, .decimal?
+            Columnar::DataType.float64
+          when .string?, .fixed_char?, .var_char?
+            Columnar::DataType.utf8_view
+          when .binary?, .fixed_binary?, .uuid?, .list?, .map?, .struct?
+            Columnar::DataType.binary_view
+          when .date?
+            Columnar::DataType.date32
+          when .time?, .precision_time?
+            Columnar::DataType.int64
+          when .interval_year?
+            Columnar::DataType.int32
+          when .interval_day?, .interval_compound?
+            Columnar::DataType.duration(Columnar::TimeUnit::Nanosecond)
+          when .timestamp?
+            Columnar::DataType.timestamp(Columnar::TimeUnit::Microsecond, nil)
+          when .timestamp_tz?
+            Columnar::DataType.timestamp(Columnar::TimeUnit::Microsecond, "UTC")
+          when .precision_timestamp?
+            Columnar::DataType.timestamp(precision_to_time_unit(st.precision), nil)
+          when .precision_timestamp_tz?
+            Columnar::DataType.timestamp(precision_to_time_unit(st.precision), "UTC")
+          when .user_defined?
+            tname = @types[st.type_reference]? || raise Error.new("Unknown Substrait UserDefined type anchor #{st.type_reference}")
+            case tname
+            when "u8"          then Columnar::DataType.uint8
+            when "u16"         then Columnar::DataType.uint16
+            when "u32"         then Columnar::DataType.uint32
+            when "u64"         then Columnar::DataType.uint64
+            when "null"        then Columnar::DataType.null
+            when "duration_s"  then Columnar::DataType.duration(Columnar::TimeUnit::Second)
+            when "duration_ms" then Columnar::DataType.duration(Columnar::TimeUnit::Millisecond)
+            when "duration_us" then Columnar::DataType.duration(Columnar::TimeUnit::Microsecond)
+            when "duration_ns" then Columnar::DataType.duration(Columnar::TimeUnit::Nanosecond)
+            else
+              if tname.starts_with?("timestamp_tz:")
+                parts = tname.split(':', 3)
+                prec = parts[1].to_i
+                tz = parts[2]
+                Columnar::DataType.timestamp(precision_to_time_unit(prec), tz)
+              else
+                raise UnsupportedError.new("Unsupported Substrait UserDefined type #{tname.inspect}")
+              end
+            end
+          else
+            raise UnsupportedError.new("Unsupported Substrait Type tag #{st.tag}")
+          end
+        end
+
+        private def precision_to_time_unit(precision : Int32) : Columnar::TimeUnit
+          case precision
+          when 0 then Columnar::TimeUnit::Second
+          when 3 then Columnar::TimeUnit::Millisecond
+          when 6 then Columnar::TimeUnit::Microsecond
+          else        Columnar::TimeUnit::Nanosecond
+          end
+        end
+
+        private def lookup_function_name(anchor : UInt32) : String
+          @functions[anchor]? || raise Error.new("Unknown Substrait extension function anchor #{anchor}")
+        end
+
+        private def base_function_name(raw : String) : String
+          raw.split(':', 2)[0].downcase
+        end
+
+        private def deduplicate_expr_names(exprs : Array(LogicalExpr)) : Array(LogicalExpr)
+          used = Set(String).new
+          exprs.map_with_index do |e, i|
+            name = e.output_name
+            if used.includes?(name)
+              unique = "#{name}_#{i}"
+              used << unique
+              AliasExpr.new(e, unique).as(LogicalExpr)
+            else
+              used << name
+              e
+            end
+          end
+        end
+      end
+    end
+
+    # ------------------------------------------------------------------
+    # Clean Public Module-Level API
+    # ------------------------------------------------------------------
+
+    def self.to_plan_message(plan : LogicalPlan) : SubstraitPlan
+      Codec.to_plan_message(plan)
+    end
+
+    def self.to_plan_message(builder : LogicalPlanBuilder) : SubstraitPlan
+      Codec.to_plan_message(builder.build)
+    end
+
+    def self.to_bytes(plan : LogicalPlan) : Bytes
+      Codec.encode(plan)
+    end
+
+    def self.to_bytes(builder : LogicalPlanBuilder) : Bytes
+      Codec.encode(builder.build)
+    end
+
+    def self.from_bytes(bytes : Bytes, session : Session) : LogicalPlan
+      Codec.decode(bytes, session)
+    end
+  end
+end
