@@ -926,4 +926,198 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
     fr_decoded.field_index.should eq(3)
     fr_decoded.outer_reference_steps.should eq(2_u32)
   end
+
+  it "round-trips SetOp (UNION, UNION ALL, INTERSECT, INTERSECT ALL, EXCEPT, EXCEPT ALL) via SetRel" do
+    with_checked_pool do |pool|
+      session = Querious::Session.new(Querious::RuntimeEnv.new(memory_pool: pool))
+      item_schema = Querious::Columnar::Schema.new([
+        Querious::Columnar::Field.new("k", Querious::Columnar::DataType.utf8_view, nullable: false),
+        Querious::Columnar::Field.new("v", Querious::Columnar::DataType.int64, nullable: false),
+      ])
+      b_left = Querious::Columnar::RecordBatch.new(item_schema, [
+        Querious::Columnar::Utf8ViewArray.from_values(["a", "b", "b", "c"], pool: pool),
+        Querious::Columnar::Int64Array.from_values([1_i64, 2_i64, 2_i64, 3_i64], pool: pool),
+      ] of Querious::Columnar::ColumnArray)
+      b_right = Querious::Columnar::RecordBatch.new(item_schema, [
+        Querious::Columnar::Utf8ViewArray.from_values(["b", "b", "d"], pool: pool),
+        Querious::Columnar::Int64Array.from_values([2_i64, 2_i64, 4_i64], pool: pool),
+      ] of Querious::Columnar::ColumnArray)
+      t_left = session.register_batches("left_items", item_schema, [b_left])
+      t_right = session.register_batches("right_items", item_schema, [b_right])
+
+      begin
+        [
+          {"SELECT k, v FROM left_items UNION SELECT k, v FROM right_items ORDER BY k ASC, v ASC", Querious::Substrait::SubstraitSetOp::UnionDistinct},
+          {"SELECT k, v FROM left_items UNION ALL SELECT k, v FROM right_items ORDER BY k ASC, v ASC", Querious::Substrait::SubstraitSetOp::UnionAll},
+          {"SELECT k, v FROM left_items INTERSECT SELECT k, v FROM right_items ORDER BY k ASC, v ASC", Querious::Substrait::SubstraitSetOp::IntersectionPrimary},
+          {"SELECT k, v FROM left_items INTERSECT ALL SELECT k, v FROM right_items ORDER BY k ASC, v ASC", Querious::Substrait::SubstraitSetOp::IntersectionMultisetAll},
+          {"SELECT k, v FROM left_items EXCEPT SELECT k, v FROM right_items ORDER BY k ASC, v ASC", Querious::Substrait::SubstraitSetOp::MinusPrimary},
+          {"SELECT k, v FROM left_items EXCEPT ALL SELECT k, v FROM right_items ORDER BY k ASC, v ASC", Querious::Substrait::SubstraitSetOp::MinusPrimaryAll},
+        ].each do |sql, expected_op|
+          original = session.sql(sql).build
+          msg = Querious::Substrait.to_plan_message(original)
+          wire = msg.to_protobuf
+          reparsed = Querious::Substrait::SubstraitPlan.from_protobuf(wire)
+
+          # Verify SortRel -> SetRel structure on wire
+          sort_rel = reparsed.relations[0].root.not_nil!.input.as(Querious::Substrait::SortRel)
+          set_rel = sort_rel.input.as(Querious::Substrait::SetRel)
+          set_rel.op.should eq(expected_op)
+          set_rel.inputs.size.should eq(2)
+
+          decoded = Querious::Substrait.from_bytes(wire, session)
+          assert_plans_execute_identically(session, original, decoded)
+        end
+      ensure
+        t_left.release
+        t_right.release
+      end
+    end
+  end
+
+  it "round-trips CROSS JOIN via CrossRel and SELECT DISTINCT via zero-measure AggregateRel" do
+    with_checked_pool do |pool|
+      session = Querious::Session.new(Querious::RuntimeEnv.new(memory_pool: pool))
+      s1 = Querious::Columnar::Schema.new([
+        Querious::Columnar::Field.new("a", Querious::Columnar::DataType.utf8_view, nullable: false),
+      ])
+      s2 = Querious::Columnar::Schema.new([
+        Querious::Columnar::Field.new("b", Querious::Columnar::DataType.int64, nullable: false),
+      ])
+      b1 = Querious::Columnar::RecordBatch.new(s1, [
+        Querious::Columnar::Utf8ViewArray.from_values(["x", "y", "x"], pool: pool),
+      ] of Querious::Columnar::ColumnArray)
+      b2 = Querious::Columnar::RecordBatch.new(s2, [
+        Querious::Columnar::Int64Array.from_values([1_i64, 2_i64], pool: pool),
+      ] of Querious::Columnar::ColumnArray)
+      t1 = session.register_batches("lhs", s1, [b1])
+      t2 = session.register_batches("rhs", s2, [b2])
+
+      begin
+        # CROSS JOIN
+        cross_sql = "SELECT lhs.a, rhs.b FROM lhs CROSS JOIN rhs ORDER BY a ASC, b ASC"
+        cross_plan = session.sql(cross_sql).build
+        cross_wire = Querious::Substrait.to_bytes(cross_plan)
+        cross_msg = Querious::Substrait::SubstraitPlan.from_protobuf(cross_wire)
+        # SortRel -> ProjectRel -> CrossRel
+        sort_rel = cross_msg.relations[0].root.not_nil!.input.as(Querious::Substrait::SortRel)
+        proj_rel = sort_rel.input.as(Querious::Substrait::ProjectRel)
+        proj_rel.input.should be_a(Querious::Substrait::CrossRel)
+
+        cross_decoded = Querious::Substrait.from_bytes(cross_wire, session)
+        assert_plans_execute_identically(session, cross_plan, cross_decoded)
+
+        # SELECT DISTINCT
+        distinct_sql = "SELECT DISTINCT a FROM lhs ORDER BY a ASC"
+        distinct_plan = session.sql(distinct_sql).build
+        distinct_wire = Querious::Substrait.to_bytes(distinct_plan)
+        distinct_decoded = Querious::Substrait.from_bytes(distinct_wire, session)
+        distinct_decoded.as(Querious::Plan::Sort).input.should be_a(Querious::Plan::Distinct)
+        assert_plans_execute_identically(session, distinct_plan, distinct_decoded)
+      ensure
+        t1.release
+        t2.release
+      end
+    end
+  end
+
+  it "round-trips Window functions (ROW_NUMBER, RANK, SUM/MIN/MAX with ROWS/RANGE frames, LAG/LEAD defaults)" do
+    with_checked_pool do |pool|
+      session = Querious::Session.new(Querious::RuntimeEnv.new(memory_pool: pool))
+      batch = Querious::Columnar::RecordBatch.new(sales_schema, [
+        Querious::Columnar::Int64Array.from_values([1_i64, 2_i64, 3_i64, 4_i64, 5_i64], pool: pool, data_type: Querious::Columnar::DataType.timestamp),
+        Querious::Columnar::Utf8ViewArray.from_nullable(["east", "east", "east", "west", "west"], pool: pool),
+        Querious::Columnar::Float64Array.from_nullable([10.0, 20.0, 50.0, 5.0, 15.0], pool: pool),
+        Querious::Columnar::Int64Array.from_values([1_i64, 2_i64, 3_i64, 1_i64, 2_i64], pool: pool),
+        Querious::Columnar::BooleanArray.from_values([true, true, true, true, true], pool: pool),
+      ] of Querious::Columnar::ColumnArray)
+      tbl = session.register_batches("sales", sales_schema, [batch])
+
+      begin
+        sql = <<-SQL
+          SELECT
+            region,
+            ts,
+            amount,
+            ROW_NUMBER() OVER (PARTITION BY region ORDER BY ts ASC) AS rn,
+            RANK() OVER (PARTITION BY region ORDER BY amount ASC) AS rnk,
+            SUM(amount) OVER (PARTITION BY region ORDER BY ts ASC ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING) AS rolling_sum,
+            MIN(amount) OVER (PARTITION BY region ORDER BY ts ASC ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) AS rolling_min,
+            MAX(amount) OVER (PARTITION BY region ORDER BY ts ASC RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS running_max,
+            LAG(amount, 1, -1.0) OVER (PARTITION BY region ORDER BY ts ASC) AS prev_amt,
+            LEAD(amount, 1, 999.0) OVER (PARTITION BY region ORDER BY ts ASC) AS next_amt
+          FROM sales
+          ORDER BY region ASC, ts ASC
+        SQL
+
+        original = session.sql(sql).build
+        wire = Querious::Substrait.to_bytes(original)
+        reparsed = Querious::Substrait::SubstraitPlan.from_protobuf(wire)
+
+        # Verify WindowFunctionExpressions exist in wire protobuf
+        found_window_expr = false
+        rel : Querious::Substrait::Rel? = reparsed.relations[0].root.not_nil!.input
+        while r = rel
+          case r
+          when Querious::Substrait::ProjectRel
+            if r.expressions.any?(&.is_a?(Querious::Substrait::WindowFunctionExpression))
+              found_window_expr = true
+              break
+            end
+            rel = r.input
+          when Querious::Substrait::SortRel
+            rel = r.input
+          else
+            break
+          end
+        end
+        found_window_expr.should be_true
+
+        decoded = Querious::Substrait.from_bytes(wire, session)
+        assert_plans_execute_identically(session, original, decoded)
+      ensure
+        tbl.release
+      end
+    end
+  end
+
+  it "round-trips SELECT without FROM, LIKE/ILIKE, IN lists, and statistical/sketch aggregates" do
+    with_checked_pool do |pool|
+      session = Querious::Session.new(Querious::RuntimeEnv.new(memory_pool: pool))
+      batch = Querious::Columnar::RecordBatch.new(sales_schema, [
+        Querious::Columnar::Int64Array.from_values([1_i64, 2_i64, 3_i64, 4_i64, 5_i64], pool: pool, data_type: Querious::Columnar::DataType.timestamp),
+        Querious::Columnar::Utf8ViewArray.from_nullable(["us-east", "us-west", "eu-west", "us-east", "ap-south"], pool: pool),
+        Querious::Columnar::Float64Array.from_nullable([10.0, 20.0, 30.0, 40.0, 50.0], pool: pool),
+        Querious::Columnar::Int64Array.from_values([1_i64, 2_i64, 1_i64, 3_i64, 2_i64], pool: pool),
+        Querious::Columnar::BooleanArray.from_values([true, true, true, true, true], pool: pool),
+      ] of Querious::Columnar::ColumnArray)
+      tbl = session.register_batches("sales", sales_schema, [batch])
+
+      begin
+        # SELECT without FROM
+        no_from = session.sql("SELECT 40 + 2 AS answer, 'ok' AS status").build
+        no_from_rt = Querious::Substrait.from_bytes(Querious::Substrait.to_bytes(no_from), session)
+        assert_plans_execute_identically(session, no_from, no_from_rt)
+
+        # LIKE / ILIKE / IN list + new aggregates
+        agg_sql = <<-SQL
+          SELECT
+            COUNT(DISTINCT region) AS distinct_regions,
+            APPROX_COUNT_DISTINCT(region) AS approx_regions,
+            APPROX_PERCENTILE(amount, 0.5) AS p50_amt,
+            STDDEV_POP(amount) AS sd_pop,
+            STDDEV_SAMP(amount) AS sd_samp,
+            VARIANCE(amount) AS var_samp,
+            STRING_AGG(region, '|') AS regions_joined
+          FROM sales
+          WHERE region ILIKE '%WEST%' OR region IN ('us-east')
+        SQL
+        agg_plan = session.sql(agg_sql).build
+        agg_rt = Querious::Substrait.from_bytes(Querious::Substrait.to_bytes(agg_plan), session)
+        assert_plans_execute_identically(session, agg_plan, agg_rt)
+      ensure
+        tbl.release
+      end
+    end
+  end
 end

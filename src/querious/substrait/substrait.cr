@@ -22,6 +22,7 @@ module Querious
     URI_ARITHMETIC     = "https://github.com/substrait-io/substrait/blob/main/extensions/functions_arithmetic.yaml"
     URI_AGG_ARITHMETIC = "https://github.com/substrait-io/substrait/blob/main/extensions/functions_aggregate_arithmetic.yaml"
     URI_AGG_GENERIC    = "https://github.com/substrait-io/substrait/blob/main/extensions/functions_aggregate_generic.yaml"
+    URI_WINDOW_FNS     = "https://github.com/substrait-io/substrait/blob/main/extensions/functions_window.yaml"
     URI_QUERIOUS_TYPES = "urn:querious:types"
     URI_QUERIOUS_UDFS  = "urn:querious:udfs"
 
@@ -825,6 +826,7 @@ module Querious
           when  1 then return LiteralExpression.from_proto_inner(r.read_bytes)
           when  2 then return FieldReferenceExpression.from_proto_inner(r.read_bytes)
           when  3 then return ScalarFunctionExpression.from_proto_inner(r.read_bytes)
+          when  5 then return WindowFunctionExpression.from_proto_inner(r.read_bytes)
           when  6 then return IfThenExpression.from_proto_inner(r.read_bytes)
           when  8 then return SingularOrListExpression.from_proto_inner(r.read_bytes)
           when 11 then return CastExpression.from_proto_inner(r.read_bytes)
@@ -1661,6 +1663,164 @@ module Querious
       end
     end
 
+    enum SubstraitSetOp : Int32
+      Unspecified           = 0
+      MinusPrimary          = 1
+      MinusPrimaryAll       = 2
+      MinusMultiset         = 3
+      MinusMultisetAll      = 4
+      IntersectionPrimary   = 5
+      IntersectionMultiset  = 6
+      IntersectionMultisetAll = 7
+      UnionDistinct         = 8
+      UnionAll              = 9
+    end
+
+    enum WindowBoundsType : Int32
+      Unspecified = 0
+      Rows        = 1
+      Range       = 2
+    end
+
+    enum WindowBoundKind : UInt8
+      Preceding
+      Following
+      CurrentRow
+      Unbounded
+    end
+
+    struct WindowBound
+      getter kind : WindowBoundKind
+      getter offset : Int64
+
+      def initialize(@kind : WindowBoundKind, @offset : Int64 = 0_i64)
+      end
+
+      def to_proto : Bytes
+        w = ProtoWriter.new
+        case @kind
+        when .preceding?
+          sub = ProtoWriter.new
+          sub.write_int64_field(1, @offset, emit_default: true)
+          w.write_message_field(1, sub.to_slice)
+        when .following?
+          sub = ProtoWriter.new
+          sub.write_int64_field(1, @offset, emit_default: true)
+          w.write_message_field(2, sub.to_slice)
+        when .current_row?
+          w.write_message_field(3, Bytes.empty)
+        when .unbounded?
+          w.write_message_field(4, Bytes.empty)
+        end
+        w.to_slice
+      end
+
+      def self.from_proto(bytes : Bytes) : WindowBound
+        r = ProtoReader.new(bytes)
+        r.each_field do |fn, wt|
+          case fn
+          when 1
+            off = 0_i64
+            sr = ProtoReader.new(r.read_bytes)
+            sr.each_field { |sfn, swt| sfn == 1 ? (off = sr.read_int64) : sr.skip(swt) }
+            return new(WindowBoundKind::Preceding, off)
+          when 2
+            off = 0_i64
+            sr = ProtoReader.new(r.read_bytes)
+            sr.each_field { |sfn, swt| sfn == 1 ? (off = sr.read_int64) : sr.skip(swt) }
+            return new(WindowBoundKind::Following, off)
+          when 3
+            r.skip(wt)
+            return new(WindowBoundKind::CurrentRow)
+          when 4
+            r.skip(wt)
+            return new(WindowBoundKind::Unbounded)
+          else
+            r.skip(wt)
+          end
+        end
+        new(WindowBoundKind::Unbounded)
+      end
+    end
+
+    class WindowFunctionExpression < Expression
+      getter function_reference : UInt32
+      getter arguments : Array(FunctionArgument)
+      getter partitions : Array(Expression)
+      getter sorts : Array(SortField)
+      getter upper_bound : WindowBound?
+      getter lower_bound : WindowBound?
+      getter phase : AggregationPhase
+      getter output_type : SubstraitType?
+      getter bounds_type : WindowBoundsType
+
+      def initialize(
+        @function_reference : UInt32,
+        @arguments : Array(FunctionArgument) = [] of FunctionArgument,
+        @partitions : Array(Expression) = [] of Expression,
+        @sorts : Array(SortField) = [] of SortField,
+        @upper_bound : WindowBound? = nil,
+        @lower_bound : WindowBound? = nil,
+        @phase : AggregationPhase = AggregationPhase::InitialToResult,
+        @output_type : SubstraitType? = nil,
+        @bounds_type : WindowBoundsType = WindowBoundsType::Unspecified,
+      )
+      end
+
+      def to_proto : Bytes
+        inner = ProtoWriter.new
+        inner.write_uint32_field(1, @function_reference)
+        @partitions.each { |p| inner.write_message_field(3, p.to_proto) }
+        @sorts.each { |s| inner.write_message_field(4, s.to_proto) }
+        if ub = @upper_bound
+          inner.write_message_field(5, ub.to_proto)
+        end
+        if lb = @lower_bound
+          inner.write_message_field(6, lb.to_proto)
+        end
+        inner.write_int32_field(7, @phase.value)
+        if ot = @output_type
+          inner.write_message_field(8, ot.to_proto)
+        end
+        @arguments.each { |a| inner.write_message_field(9, a.to_proto) }
+        inner.write_int32_field(10, @bounds_type.value)
+
+        w = ProtoWriter.new
+        w.write_message_field(5, inner.to_slice)
+        w.to_slice
+      end
+
+      def self.from_proto_inner(bytes : Bytes) : WindowFunctionExpression
+        fn_ref = 0_u32
+        args = [] of FunctionArgument
+        parts = [] of Expression
+        sorts = [] of SortField
+        ub : WindowBound? = nil
+        lb : WindowBound? = nil
+        phase = AggregationPhase::Unspecified
+        out_type : SubstraitType? = nil
+        btype = WindowBoundsType::Unspecified
+
+        r = ProtoReader.new(bytes)
+        r.each_field do |fn, wt|
+          case fn
+          when 1 then fn_ref = r.read_uint32
+          when 2 then args << FunctionArgument.new(value: Expression.from_proto(r.read_bytes))
+          when 3 then parts << Expression.from_proto(r.read_bytes)
+          when 4 then sorts << SortField.from_proto(r.read_bytes)
+          when 5 then ub = WindowBound.from_proto(r.read_bytes)
+          when 6 then lb = WindowBound.from_proto(r.read_bytes)
+          when 7 then phase = AggregationPhase.from_value?(r.read_int32) || AggregationPhase::Unspecified
+          when 8 then out_type = SubstraitType.from_proto(r.read_bytes)
+          when 9 then args << FunctionArgument.from_proto(r.read_bytes)
+          when 10 then btype = WindowBoundsType.from_value?(r.read_int32) || WindowBoundsType::Unspecified
+          else        r.skip(wt)
+          end
+        end
+        new(fn_ref, args, parts, sorts, ub, lb, phase, out_type, btype)
+      end
+    end
+
     abstract class Rel
       getter common : RelCommon
 
@@ -1673,17 +1833,97 @@ module Querious
         r = ProtoReader.new(bytes)
         r.each_field do |fn, wt|
           case fn
-          when 1 then return ReadRel.from_proto_inner(r.read_bytes)
-          when 2 then return FilterRel.from_proto_inner(r.read_bytes)
-          when 3 then return FetchRel.from_proto_inner(r.read_bytes)
-          when 4 then return AggregateRel.from_proto_inner(r.read_bytes)
-          when 5 then return SortRel.from_proto_inner(r.read_bytes)
-          when 6 then return JoinRel.from_proto_inner(r.read_bytes)
-          when 7 then return ProjectRel.from_proto_inner(r.read_bytes)
-          else        r.skip(wt)
+          when  1 then return ReadRel.from_proto_inner(r.read_bytes)
+          when  2 then return FilterRel.from_proto_inner(r.read_bytes)
+          when  3 then return FetchRel.from_proto_inner(r.read_bytes)
+          when  4 then return AggregateRel.from_proto_inner(r.read_bytes)
+          when  5 then return SortRel.from_proto_inner(r.read_bytes)
+          when  6 then return JoinRel.from_proto_inner(r.read_bytes)
+          when  7 then return ProjectRel.from_proto_inner(r.read_bytes)
+          when  8 then return SetRel.from_proto_inner(r.read_bytes)
+          when 12 then return CrossRel.from_proto_inner(r.read_bytes)
+          else         r.skip(wt)
           end
         end
         raise UnsupportedError.new("Unsupported or empty substrait.Rel variant")
+      end
+    end
+
+    class SetRel < Rel
+      getter inputs : Array(Rel)
+      getter op : SubstraitSetOp
+
+      def initialize(@inputs : Array(Rel), @op : SubstraitSetOp, common : RelCommon = RelCommon.direct)
+        super(common)
+      end
+
+      def to_proto : Bytes
+        inner = ProtoWriter.new
+        inner.write_message_field(1, @common.to_proto)
+        @inputs.each { |inp| inner.write_message_field(2, inp.to_proto) }
+        inner.write_int32_field(3, @op.value)
+
+        w = ProtoWriter.new
+        w.write_message_field(8, inner.to_slice)
+        w.to_slice
+      end
+
+      def self.from_proto_inner(bytes : Bytes) : SetRel
+        common = RelCommon.direct
+        inputs = [] of Rel
+        op = SubstraitSetOp::Unspecified
+
+        r = ProtoReader.new(bytes)
+        r.each_field do |fn, wt|
+          case fn
+          when 1 then common = RelCommon.from_proto(r.read_bytes)
+          when 2 then inputs << Rel.from_proto(r.read_bytes)
+          when 3 then op = SubstraitSetOp.from_value?(r.read_int32) || SubstraitSetOp::Unspecified
+          else        r.skip(wt)
+          end
+        end
+        new(inputs, op, common)
+      end
+    end
+
+    class CrossRel < Rel
+      getter left : Rel
+      getter right : Rel
+
+      def initialize(@left : Rel, @right : Rel, common : RelCommon = RelCommon.direct)
+        super(common)
+      end
+
+      def to_proto : Bytes
+        inner = ProtoWriter.new
+        inner.write_message_field(1, @common.to_proto)
+        inner.write_message_field(2, @left.to_proto)
+        inner.write_message_field(3, @right.to_proto)
+
+        w = ProtoWriter.new
+        w.write_message_field(12, inner.to_slice)
+        w.to_slice
+      end
+
+      def self.from_proto_inner(bytes : Bytes) : CrossRel
+        common = RelCommon.direct
+        left : Rel? = nil
+        right : Rel? = nil
+
+        r = ProtoReader.new(bytes)
+        r.each_field do |fn, wt|
+          case fn
+          when 1 then common = RelCommon.from_proto(r.read_bytes)
+          when 2 then left = Rel.from_proto(r.read_bytes)
+          when 3 then right = Rel.from_proto(r.read_bytes)
+          else        r.skip(wt)
+          end
+        end
+        new(
+          left || raise(Error.new("CrossRel missing left")),
+          right || raise(Error.new("CrossRel missing right")),
+          common
+        )
       end
     end
 
@@ -1694,6 +1934,7 @@ module Querious
       getter projection : MaskExpression?
       getter named_table : Array(String)?
       getter? virtual_table : Bool
+      getter virtual_row_count : Int32
 
       def initialize(
         @base_schema : NamedStruct,
@@ -1703,6 +1944,7 @@ module Querious
         @virtual_table : Bool = false,
         common : RelCommon = RelCommon.direct,
         @best_effort_filter : Expression? = nil,
+        @virtual_row_count : Int32 = 0,
       )
         super(common)
       end
@@ -1718,7 +1960,9 @@ module Querious
           inner.write_message_field(4, p.to_proto)
         end
         if @virtual_table
-          inner.write_message_field(5, Bytes.empty)
+          vt_w = ProtoWriter.new
+          @virtual_row_count.times { vt_w.write_message_field(1, Bytes.empty) }
+          inner.write_message_field(5, vt_w.to_slice)
         elsif nt = @named_table
           nt_w = ProtoWriter.new
           nt.each { |part| nt_w.write_string_field_always(1, part) }
@@ -1741,6 +1985,7 @@ module Querious
         proj : MaskExpression? = nil
         named : Array(String)? = nil
         virtual = false
+        vrows = 0
 
         r = ProtoReader.new(bytes)
         r.each_field do |fn, wt|
@@ -1750,8 +1995,13 @@ module Querious
           when 3 then filt = Expression.from_proto(r.read_bytes)
           when 4 then proj = MaskExpression.from_proto(r.read_bytes)
           when 5
-            r.skip(wt)
+            vt_bytes = r.read_bytes
             virtual = true
+            vr = ProtoReader.new(vt_bytes)
+            vr.each_field do |vfn, vwt|
+              vrows += 1 if vfn == 1 || vfn == 2
+              vr.skip(vwt)
+            end
           when 7
             parts = [] of String
             nr = ProtoReader.new(r.read_bytes)
@@ -1764,7 +2014,7 @@ module Querious
             r.skip(wt)
           end
         end
-        new(base, named, filt, proj, virtual, common, best_filt)
+        new(base, named, filt, proj, virtual, common, best_filt, vrows)
       end
     end
 
@@ -2316,7 +2566,7 @@ module Querious
             encode_table_scan(plan)
           when Plan::EmptyRelation
             base = encode_schema(plan.schema)
-            ReadRel.new(base_schema: base, virtual_table: true)
+            ReadRel.new(base_schema: base, virtual_table: true, virtual_row_count: plan.produce_one_row? ? 1 : 0)
           when Plan::Filter
             inp = encode_rel(plan.input)
             cond = encode_expr(plan.predicate, plan.input.schema)
@@ -2325,15 +2575,125 @@ module Querious
             encode_projection(plan)
           when Plan::Aggregate
             encode_aggregate(plan)
+          when Plan::Distinct
+            encode_distinct(plan)
           when Plan::Join
             encode_join(plan)
+          when Plan::CrossJoin
+            CrossRel.new(encode_rel(plan.left), encode_rel(plan.right))
+          when Plan::SetOp
+            encode_set_op(plan)
+          when Plan::Window
+            encode_window(plan)
           when Plan::Sort
             encode_sort(plan)
           when Plan::Limit
             inp = encode_rel(plan.input)
             FetchRel.new(inp, offset: plan.skip, count: plan.fetch || -1_i64)
+          when Plan::SharedCte
+            encode_rel(plan.input)
           else
             raise UnsupportedError.new("Substrait encoder does not support #{plan.class}")
+          end
+        end
+
+        private def encode_distinct(plan : Plan::Distinct) : Rel
+          inp_rel = encode_rel(plan.input)
+          in_schema = plan.input.schema
+          g_exprs = Array(Expression).new(in_schema.size) do |i|
+            FieldReferenceExpression.new(i).as(Expression)
+          end
+          groupings = g_exprs.empty? ? [] of AggregateGrouping : [AggregateGrouping.new(g_exprs)]
+          AggregateRel.new(inp_rel, groupings, [] of AggregateMeasure)
+        end
+
+        private def encode_set_op(plan : Plan::SetOp) : Rel
+          op = case plan.kind
+               when .union?
+                 plan.all? ? SubstraitSetOp::UnionAll : SubstraitSetOp::UnionDistinct
+               when .intersect?
+                 plan.all? ? SubstraitSetOp::IntersectionMultisetAll : SubstraitSetOp::IntersectionPrimary
+               when .except?
+                 plan.all? ? SubstraitSetOp::MinusPrimaryAll : SubstraitSetOp::MinusPrimary
+               else
+                 raise UnsupportedError.new("Unsupported SetOpKind #{plan.kind}")
+               end
+          SetRel.new([encode_rel(plan.left), encode_rel(plan.right)], op)
+        end
+
+        private def encode_window(plan : Plan::Window) : Rel
+          inp_rel = encode_rel(plan.input)
+          in_schema = plan.input.schema
+          exprs = plan.window_exprs.map do |we|
+            unwrapped = we.is_a?(AliasExpr) ? we.expr.as(WindowExpr) : we.as(WindowExpr)
+            encode_window_function(unwrapped, in_schema).as(Expression)
+          end
+          # ProjectRel with RelCommon.direct appends the window columns after all input columns
+          ProjectRel.new(inp_rel, exprs, RelCommon.direct)
+        end
+
+        private def encode_window_function(we : WindowExpr, schema : Columnar::Schema) : WindowFunctionExpression
+          uri, fn_name = case we.func
+                         when .row_number? then {URI_WINDOW_FNS, "row_number"}
+                         when .rank?       then {URI_WINDOW_FNS, "rank"}
+                         when .dense_rank? then {URI_WINDOW_FNS, "dense_rank"}
+                         when .lag?        then {URI_WINDOW_FNS, "lag"}
+                         when .lead?       then {URI_WINDOW_FNS, "lead"}
+                         when .sum?        then {URI_AGG_ARITHMETIC, "sum"}
+                         when .avg?        then {URI_AGG_ARITHMETIC, "avg"}
+                         when .min?        then {URI_AGG_ARITHMETIC, "min"}
+                         when .max?        then {URI_AGG_ARITHMETIC, "max"}
+                         when .count_all?  then {URI_AGG_GENERIC, "count"}
+                         when .count?      then {URI_AGG_GENERIC, "count"}
+                         else                   raise UnsupportedError.new("Unsupported WindowFunc #{we.func}")
+                         end
+          fn_ref = intern_function(uri, fn_name)
+          args = we.args.map { |a| FunctionArgument.new(value: encode_expr(a, schema)) }
+          parts = we.partition_by.map { |p| encode_expr(p, schema) }
+          sorts = we.order_by.map do |se|
+            dir = if se.asc?
+                    se.nulls_first? ? SortDirection::AscNullsFirst : SortDirection::AscNullsLast
+                  else
+                    se.nulls_first? ? SortDirection::DescNullsFirst : SortDirection::DescNullsLast
+                  end
+            SortField.new(encode_expr(se.expr, schema), dir)
+          end
+
+          ub : WindowBound? = nil
+          lb : WindowBound? = nil
+          btype = WindowBoundsType::Unspecified
+          if f = we.frame
+            btype = f.units.rows? ? WindowBoundsType::Rows : WindowBoundsType::Range
+            lb = encode_window_bound(f.start_bound)
+            ub = encode_window_bound(f.end_bound)
+          end
+
+          out_type = encode_type(we.data_type(schema), nullable: we.nullable?(schema))
+          WindowFunctionExpression.new(
+            function_reference: fn_ref,
+            arguments: args,
+            partitions: parts,
+            sorts: sorts,
+            upper_bound: ub,
+            lower_bound: lb,
+            phase: AggregationPhase::InitialToResult,
+            output_type: out_type,
+            bounds_type: btype,
+          )
+        end
+
+        private def encode_window_bound(b : SQL::WindowFrameBound) : WindowBound
+          case b.kind
+          when .unbounded_preceding?, .unbounded_following?
+            WindowBound.new(WindowBoundKind::Unbounded)
+          when .preceding?
+            WindowBound.new(WindowBoundKind::Preceding, b.offset || 0_i64)
+          when .following?
+            WindowBound.new(WindowBoundKind::Following, b.offset || 0_i64)
+          when .current_row?
+            WindowBound.new(WindowBoundKind::CurrentRow)
+          else
+            WindowBound.new(WindowBoundKind::Unbounded)
           end
         end
 
@@ -2403,23 +2763,40 @@ module Querious
         end
 
         private def encode_aggregate_function(expr : AggregateExpr, schema : Columnar::Schema) : AggregateFunction
+          invocation = AggregationInvocation::All
           uri, fn_name = case expr.func
-                         when .sum?       then {URI_AGG_ARITHMETIC, "sum"}
-                         when .avg?       then {URI_AGG_ARITHMETIC, "avg"}
-                         when .min?       then {URI_AGG_ARITHMETIC, "min"}
-                         when .max?       then {URI_AGG_ARITHMETIC, "max"}
-                         when .count_all? then {URI_AGG_GENERIC, "count"}
-                         when .count?     then {URI_AGG_GENERIC, "count"}
-                         when .first?     then {URI_AGG_GENERIC, "first"}
-                         when .last?      then {URI_AGG_GENERIC, "last"}
-                         else                  raise UnsupportedError.new("Unsupported aggregate function #{expr.func}")
+                         when .sum?                   then {URI_AGG_ARITHMETIC, "sum"}
+                         when .avg?                   then {URI_AGG_ARITHMETIC, "avg"}
+                         when .min?                   then {URI_AGG_ARITHMETIC, "min"}
+                         when .max?                   then {URI_AGG_ARITHMETIC, "max"}
+                         when .count_all?             then {URI_AGG_GENERIC, "count"}
+                         when .count?                 then {URI_AGG_GENERIC, "count"}
+                         when .count_distinct?
+                           invocation = AggregationInvocation::Distinct
+                           {URI_AGG_GENERIC, "count"}
+                         when .approx_count_distinct? then {URI_AGG_GENERIC, "approx_count_distinct"}
+                         when .first?                 then {URI_AGG_GENERIC, "first"}
+                         when .last?                  then {URI_AGG_GENERIC, "last"}
+                         when .percentile?            then {URI_AGG_ARITHMETIC, "percentile_cont"}
+                         when .approx_percentile?     then {URI_AGG_ARITHMETIC, "approx_percentile_cont"}
+                         when .stddev_pop?            then {URI_AGG_ARITHMETIC, "std_dev_pop"}
+                         when .stddev_samp?           then {URI_AGG_ARITHMETIC, "std_dev_samp"}
+                         when .variance_pop?          then {URI_AGG_ARITHMETIC, "variance_pop"}
+                         when .variance_samp?         then {URI_AGG_ARITHMETIC, "variance_samp"}
+                         when .string_agg?            then {URI_AGG_GENERIC, "string_agg"}
+                         when .array_agg?             then {URI_AGG_GENERIC, "array_agg"}
+                         else                              raise UnsupportedError.new("Unsupported aggregate function #{expr.func}")
                          end
           fn_ref = intern_function(uri, fn_name)
-          args = if operand = expr.expr
-                   [FunctionArgument.new(value: encode_expr(operand, schema))]
-                 else
-                   [] of FunctionArgument
-                 end
+          args = [] of FunctionArgument
+          if operand = expr.expr
+            args << FunctionArgument.new(value: encode_expr(operand, schema))
+            if expr.func.percentile? || expr.func.approx_percentile?
+              args << FunctionArgument.new(value: encode_literal(ScalarValue.from(expr.quantile)))
+            elsif expr.func.string_agg?
+              args << FunctionArgument.new(value: encode_literal(ScalarValue.from(expr.delimiter)))
+            end
+          end
           out_dt = expr.data_type(schema)
           out_type = encode_type(out_dt, nullable: expr.nullable?(schema))
           AggregateFunction.new(
@@ -2427,7 +2804,7 @@ module Querious
             arguments: args,
             phase: AggregationPhase::InitialToResult,
             output_type: out_type,
-            invocation: AggregationInvocation::All
+            invocation: invocation
           )
         end
 
@@ -2537,6 +2914,34 @@ module Querious
             args = expr.args.map { |a| FunctionArgument.new(value: encode_expr(a, schema)) }
             out_type = encode_type(expr.data_type(schema), nullable: expr.nullable?(schema))
             ScalarFunctionExpression.new(fn_ref, args, out_type)
+          when LikeExpr
+            fn_name = if expr.negated?
+                        expr.case_insensitive? ? "not_ilike" : "not_like"
+                      else
+                        expr.case_insensitive? ? "ilike" : "like"
+                      end
+            fn_ref = intern_function(URI_QUERIOUS_UDFS, fn_name)
+            out_type = encode_type(Columnar::DataType.boolean, nullable: expr.nullable?(schema))
+            ScalarFunctionExpression.new(
+              fn_ref,
+              [
+                FunctionArgument.new(value: encode_expr(expr.expr, schema)),
+                FunctionArgument.new(value: encode_expr(expr.pattern, schema)),
+              ],
+              out_type
+            )
+          when InListExpr
+            in_expr = SingularOrListExpression.new(
+              encode_expr(expr.expr, schema),
+              expr.list.map { |it| encode_expr(it, schema) }
+            )
+            if expr.negated?
+              not_ref = intern_function(URI_BOOLEAN, "not")
+              out_type = encode_type(Columnar::DataType.boolean, nullable: expr.nullable?(schema))
+              ScalarFunctionExpression.new(not_ref, [FunctionArgument.new(value: in_expr)], out_type)
+            else
+              in_expr
+            end
           else
             raise UnsupportedError.new("Substrait encoder does not support expression #{expr.class}")
           end
@@ -3118,6 +3523,12 @@ module Querious
             decode_aggregate(rel)
           when JoinRel
             decode_join(rel)
+          when CrossRel
+            left = decode_rel(rel.left)
+            right = decode_rel(rel.right)
+            apply_common_emit(Plan::CrossJoin.new(left, right), rel.common)
+          when SetRel
+            decode_set(rel)
           when SortRel
             inp = decode_rel(rel.input)
             sort_exprs = rel.sorts.map do |sf|
@@ -3168,7 +3579,7 @@ module Querious
         private def decode_read(rel : ReadRel) : LogicalPlan
           if rel.virtual_table?
             schema = decode_named_struct(rel.base_schema)
-            return apply_common_emit(Plan::EmptyRelation.new(schema), rel.common)
+            return apply_common_emit(Plan::EmptyRelation.new(schema, produce_one_row: rel.virtual_row_count > 0), rel.common)
           end
 
           parts = rel.named_table || raise UnsupportedError.new("ReadRel must specify NamedTable or VirtualTable")
@@ -3202,9 +3613,38 @@ module Querious
           apply_common_emit(plan, rel.common)
         end
 
+        private def decode_set(rel : SetRel) : LogicalPlan
+          raise Error.new("SetRel requires at least 2 inputs, got #{rel.inputs.size}") if rel.inputs.size < 2
+          kind, all = case rel.op
+                      when .union_distinct?
+                        {SQL::SetOpKind::Union, false}
+                      when .union_all?
+                        {SQL::SetOpKind::Union, true}
+                      when .intersection_primary?, .intersection_multiset?
+                        {SQL::SetOpKind::Intersect, false}
+                      when .intersection_multiset_all?
+                        {SQL::SetOpKind::Intersect, true}
+                      when .minus_primary?, .minus_multiset?
+                        {SQL::SetOpKind::Except, false}
+                      when .minus_primary_all?, .minus_multiset_all?
+                        {SQL::SetOpKind::Except, true}
+                      else
+                        raise UnsupportedError.new("Unsupported Substrait SetOp #{rel.op}")
+                      end
+          acc = decode_rel(rel.inputs[0])
+          (1...rel.inputs.size).each do |i|
+            acc = Plan::SetOp.new(acc, decode_rel(rel.inputs[i]), kind, all: all)
+          end
+          apply_common_emit(acc, rel.common)
+        end
+
         private def decode_project(rel : ProjectRel) : LogicalPlan
           inp = decode_rel(rel.input)
           in_schema = inp.schema
+
+          if rel.expressions.any?(&.is_a?(WindowFunctionExpression))
+            return decode_window_project(inp, rel)
+          end
 
           # Substrait ProjectRel raw output is `[input_cols..., expressions...]`.
           all_exprs = Array(LogicalExpr).new(in_schema.size + rel.expressions.size)
@@ -3220,6 +3660,102 @@ module Querious
           # Ensure unique column names so parent positional FieldReferences resolve unambiguously.
           deduped = deduplicate_expr_names(selected)
           Plan::Projection.new(inp, deduped)
+        end
+
+        private def decode_window_project(inp : LogicalPlan, rel : ProjectRel) : LogicalPlan
+          in_schema = inp.schema
+          win_exprs = [] of LogicalExpr
+          win_col_indices = {} of Int32 => String
+
+          rel.expressions.each_with_index do |e, i|
+            if e.is_a?(WindowFunctionExpression)
+              we = decode_window_function(e, in_schema)
+              col_name = "__win_#{win_exprs.size}"
+              win_exprs << we.alias(col_name)
+              win_col_indices[i] = col_name
+            end
+          end
+
+          win_plan : LogicalPlan = Plan::Window.new(inp, win_exprs)
+
+          # If all appended expressions were window functions and emit is Direct, return Plan::Window directly!
+          if win_col_indices.size == rel.expressions.size && rel.common.emit_output_mapping.nil?
+            return win_plan
+          end
+
+          # Otherwise build full `[input_cols..., expressions...]` referencing computed window columns
+          all_exprs = Array(LogicalExpr).new(in_schema.size + rel.expressions.size)
+          in_schema.fields.each { |f| all_exprs << ColumnExpr.new(f.name) }
+          rel.expressions.each_with_index do |e, i|
+            if wname = win_col_indices[i]?
+              all_exprs << ColumnExpr.new(wname)
+            else
+              all_exprs << decode_expr(e, in_schema)
+            end
+          end
+
+          selected = if mapping = rel.common.emit_output_mapping
+                       mapping.map { |idx| all_exprs[idx] }
+                     else
+                       all_exprs
+                     end
+          Plan::Projection.new(win_plan, deduplicate_expr_names(selected))
+        end
+
+        private def decode_window_function(wf : WindowFunctionExpression, schema : Columnar::Schema) : WindowExpr
+          raw_name = lookup_function_name(wf.function_reference)
+          base = base_function_name(raw_name)
+          args = wf.arguments.compact_map { |a| a.value.try { |v| decode_expr(v, schema) } }
+
+          wfunc = case base
+                  when "row_number" then WindowFunc::RowNumber
+                  when "rank"       then WindowFunc::Rank
+                  when "dense_rank" then WindowFunc::DenseRank
+                  when "lag"        then WindowFunc::Lag
+                  when "lead"       then WindowFunc::Lead
+                  when "sum"        then WindowFunc::Sum
+                  when "avg", "mean" then WindowFunc::Avg
+                  when "min"        then WindowFunc::Min
+                  when "max"        then WindowFunc::Max
+                  when "count"      then args.empty? ? WindowFunc::CountAll : WindowFunc::Count
+                  else                   raise UnsupportedError.new("Unsupported Substrait window function #{raw_name.inspect}")
+                  end
+
+          parts = wf.partitions.map { |p| decode_expr(p, schema) }
+          orders = wf.sorts.map do |sf|
+            asc, nulls_first = case sf.direction
+                               when .asc_nulls_first?  then {true, true}
+                               when .asc_nulls_last?   then {true, false}
+                               when .desc_nulls_first? then {false, true}
+                               when .desc_nulls_last?  then {false, false}
+                               else                         {true, false}
+                               end
+            SortExpr.new(decode_expr(sf.expr, schema), asc: asc, nulls_first: nulls_first)
+          end
+
+          frame : SQL::SqlWindowFrame? = if wf.bounds_type != WindowBoundsType::Unspecified || wf.lower_bound || wf.upper_bound
+            units = wf.bounds_type.range? ? SQL::WindowFrameUnits::Range : SQL::WindowFrameUnits::Rows
+            sb = decode_window_bound(wf.lower_bound, is_start: true)
+            eb = decode_window_bound(wf.upper_bound, is_start: false)
+            SQL::SqlWindowFrame.new(units, sb, eb)
+          else
+            nil
+          end
+
+          WindowExpr.new(wfunc, args, parts, orders, frame: frame)
+        end
+
+        private def decode_window_bound(b : WindowBound?, is_start : Bool) : SQL::WindowFrameBound
+          if b.nil?
+            return SQL::WindowFrameBound.new(is_start ? SQL::WindowFrameBoundKind::UnboundedPreceding : SQL::WindowFrameBoundKind::UnboundedFollowing)
+          end
+          case b.kind
+          when .preceding?   then SQL::WindowFrameBound.new(SQL::WindowFrameBoundKind::Preceding, b.offset)
+          when .following?   then SQL::WindowFrameBound.new(SQL::WindowFrameBoundKind::Following, b.offset)
+          when .current_row? then SQL::WindowFrameBound.new(SQL::WindowFrameBoundKind::CurrentRow)
+          else
+            SQL::WindowFrameBound.new(is_start ? SQL::WindowFrameBoundKind::UnboundedPreceding : SQL::WindowFrameBoundKind::UnboundedFollowing)
+          end
         end
 
         private def decode_aggregate(rel : AggregateRel) : LogicalPlan
@@ -3265,6 +3801,19 @@ module Querious
             end
           end
 
+          if aggr_exprs.empty? && !deduped_groups.empty?
+            is_all_input_cols = deduped_groups.size == in_schema.size &&
+                                deduped_groups.each_with_index.all? do |ge, i|
+                                  ge.is_a?(ColumnExpr) && ge.as(ColumnExpr).name == in_schema[i].name
+                                end
+            dist_plan : LogicalPlan = if is_all_input_cols
+                                        Plan::Distinct.new(inp)
+                                      else
+                                        Plan::Distinct.new(Plan::Projection.new(inp, deduped_groups))
+                                      end
+            return apply_common_emit(dist_plan, rel.common)
+          end
+
           agg_plan = Plan::Aggregate.new(inp, deduped_groups, aggr_exprs)
           apply_common_emit(agg_plan, rel.common)
         end
@@ -3290,6 +3839,9 @@ module Querious
 
           case base_name
           when "count"
+            if af.invocation.distinct? && !args.empty?
+              return AggregateExpr.new(AggregateFunc::CountDistinct, apply_filter.call(args[0]))
+            end
             is_count_all = args.empty? || (args.size == 1 && args[0].is_a?(LiteralExpr) && !args[0].as(LiteralExpr).value.null?)
             if is_count_all
               if f = filt_expr
@@ -3302,6 +3854,8 @@ module Querious
             else
               AggregateExpr.new(AggregateFunc::Count, apply_filter.call(args[0]))
             end
+          when "approx_count_distinct"
+            AggregateExpr.new(AggregateFunc::ApproxCountDistinct, apply_filter.call(args[0]))
           when "sum"
             AggregateExpr.new(AggregateFunc::Sum, apply_filter.call(args[0]))
           when "min"
@@ -3312,18 +3866,29 @@ module Querious
             AggregateExpr.new(AggregateFunc::Avg, apply_filter.call(args[0]))
           when "median"
             AggregateExpr.new(AggregateFunc::Percentile, apply_filter.call(args[0]), quantile: 0.5)
-          when "approx_percentile_cont", "percentile_cont"
-            q = 0.5
-            if args.size >= 2 && args[1].is_a?(LiteralExpr)
-              raw_q = args[1].as(LiteralExpr).value.value
-              case raw_q
-              when Float64 then q = raw_q
-              when Float32 then q = raw_q.to_f64
-              when Int64   then q = raw_q.to_f64
-              when Int32   then q = raw_q.to_f64
-              end
-            end
+          when "percentile_cont"
+            q = extract_substrait_quantile(args)
             AggregateExpr.new(AggregateFunc::Percentile, apply_filter.call(args[0]), quantile: q)
+          when "approx_percentile_cont", "approx_percentile"
+            q = extract_substrait_quantile(args)
+            AggregateExpr.new(AggregateFunc::ApproxPercentile, apply_filter.call(args[0]), quantile: q)
+          when "std_dev_pop", "stddev_pop"
+            AggregateExpr.new(AggregateFunc::StddevPop, apply_filter.call(args[0]))
+          when "std_dev_samp", "stddev_samp", "stddev"
+            AggregateExpr.new(AggregateFunc::StddevSamp, apply_filter.call(args[0]))
+          when "variance_pop", "var_pop"
+            AggregateExpr.new(AggregateFunc::VariancePop, apply_filter.call(args[0]))
+          when "variance_samp", "var_samp", "variance"
+            AggregateExpr.new(AggregateFunc::VarianceSamp, apply_filter.call(args[0]))
+          when "string_agg"
+            delim = if args.size >= 2 && args[1].is_a?(LiteralExpr) && args[1].as(LiteralExpr).value.value.is_a?(String)
+                      args[1].as(LiteralExpr).value.value.as(String)
+                    else
+                      ","
+                    end
+            AggregateExpr.new(AggregateFunc::StringAgg, apply_filter.call(args[0]), delimiter: delim)
+          when "array_agg"
+            AggregateExpr.new(AggregateFunc::ArrayAgg, apply_filter.call(args[0]))
           when "first", "first_value", "any_value"
             AggregateExpr.new(AggregateFunc::First, apply_filter.call(args[0]))
           when "last", "last_value"
@@ -3331,6 +3896,20 @@ module Querious
           else
             raise UnsupportedError.new("Unsupported Substrait aggregate function #{raw_name.inspect}")
           end
+        end
+
+        private def extract_substrait_quantile(args : Array(LogicalExpr)) : Float64
+          q = 0.5
+          if args.size >= 2 && args[1].is_a?(LiteralExpr)
+            raw_q = args[1].as(LiteralExpr).value.value
+            case raw_q
+            when Float64 then q = raw_q
+            when Float32 then q = raw_q.to_f64
+            when Int64   then q = raw_q.to_f64
+            when Int32   then q = raw_q.to_f64
+            end
+          end
+          q
         end
 
         private def decode_join(rel : JoinRel) : LogicalPlan
