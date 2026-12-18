@@ -1804,17 +1804,17 @@ module Querious
         r = ProtoReader.new(bytes)
         r.each_field do |fn, wt|
           case fn
-          when 1 then fn_ref = r.read_uint32
-          when 2 then args << FunctionArgument.new(value: Expression.from_proto(r.read_bytes))
-          when 3 then parts << Expression.from_proto(r.read_bytes)
-          when 4 then sorts << SortField.from_proto(r.read_bytes)
-          when 5 then ub = WindowBound.from_proto(r.read_bytes)
-          when 6 then lb = WindowBound.from_proto(r.read_bytes)
-          when 7 then phase = AggregationPhase.from_value?(r.read_int32) || AggregationPhase::Unspecified
-          when 8 then out_type = SubstraitType.from_proto(r.read_bytes)
-          when 9 then args << FunctionArgument.from_proto(r.read_bytes)
+          when  1 then fn_ref = r.read_uint32
+          when  2 then args << FunctionArgument.new(value: Expression.from_proto(r.read_bytes))
+          when  3 then parts << Expression.from_proto(r.read_bytes)
+          when  4 then sorts << SortField.from_proto(r.read_bytes)
+          when  5 then ub = WindowBound.from_proto(r.read_bytes)
+          when  6 then lb = WindowBound.from_proto(r.read_bytes)
+          when  7 then phase = AggregationPhase.from_value?(r.read_int32) || AggregationPhase::Unspecified
+          when  8 then out_type = SubstraitType.from_proto(r.read_bytes)
+          when  9 then args << FunctionArgument.from_proto(r.read_bytes)
           when 10 then btype = WindowBoundsType.from_value?(r.read_int32) || WindowBoundsType::Unspecified
-          else        r.skip(wt)
+          else         r.skip(wt)
           end
         end
         new(fn_ref, args, parts, sorts, ub, lb, phase, out_type, btype)
@@ -2765,12 +2765,12 @@ module Querious
         private def encode_aggregate_function(expr : AggregateExpr, schema : Columnar::Schema) : AggregateFunction
           invocation = AggregationInvocation::All
           uri, fn_name = case expr.func
-                         when .sum?                   then {URI_AGG_ARITHMETIC, "sum"}
-                         when .avg?                   then {URI_AGG_ARITHMETIC, "avg"}
-                         when .min?                   then {URI_AGG_ARITHMETIC, "min"}
-                         when .max?                   then {URI_AGG_ARITHMETIC, "max"}
-                         when .count_all?             then {URI_AGG_GENERIC, "count"}
-                         when .count?                 then {URI_AGG_GENERIC, "count"}
+                         when .sum?       then {URI_AGG_ARITHMETIC, "sum"}
+                         when .avg?       then {URI_AGG_ARITHMETIC, "avg"}
+                         when .min?       then {URI_AGG_ARITHMETIC, "min"}
+                         when .max?       then {URI_AGG_ARITHMETIC, "max"}
+                         when .count_all? then {URI_AGG_GENERIC, "count"}
+                         when .count?     then {URI_AGG_GENERIC, "count"}
                          when .count_distinct?
                            invocation = AggregationInvocation::Distinct
                            {URI_AGG_GENERIC, "count"}
@@ -3708,17 +3708,17 @@ module Querious
           args = wf.arguments.compact_map { |a| a.value.try { |v| decode_expr(v, schema) } }
 
           wfunc = case base
-                  when "row_number" then WindowFunc::RowNumber
-                  when "rank"       then WindowFunc::Rank
-                  when "dense_rank" then WindowFunc::DenseRank
-                  when "lag"        then WindowFunc::Lag
-                  when "lead"       then WindowFunc::Lead
-                  when "sum"        then WindowFunc::Sum
+                  when "row_number"  then WindowFunc::RowNumber
+                  when "rank"        then WindowFunc::Rank
+                  when "dense_rank"  then WindowFunc::DenseRank
+                  when "lag"         then WindowFunc::Lag
+                  when "lead"        then WindowFunc::Lead
+                  when "sum"         then WindowFunc::Sum
                   when "avg", "mean" then WindowFunc::Avg
-                  when "min"        then WindowFunc::Min
-                  when "max"        then WindowFunc::Max
-                  when "count"      then args.empty? ? WindowFunc::CountAll : WindowFunc::Count
-                  else                   raise UnsupportedError.new("Unsupported Substrait window function #{raw_name.inspect}")
+                  when "min"         then WindowFunc::Min
+                  when "max"         then WindowFunc::Max
+                  when "count"       then args.empty? ? WindowFunc::CountAll : WindowFunc::Count
+                  else                    raise UnsupportedError.new("Unsupported Substrait window function #{raw_name.inspect}")
                   end
 
           parts = wf.partitions.map { |p| decode_expr(p, schema) }
@@ -3807,10 +3807,10 @@ module Querious
                                   ge.is_a?(ColumnExpr) && ge.as(ColumnExpr).name == in_schema[i].name
                                 end
             dist_plan : LogicalPlan = if is_all_input_cols
-                                        Plan::Distinct.new(inp)
-                                      else
-                                        Plan::Distinct.new(Plan::Projection.new(inp, deduped_groups))
-                                      end
+              Plan::Distinct.new(inp)
+            else
+              Plan::Distinct.new(Plan::Projection.new(inp, deduped_groups))
+            end
             return apply_common_emit(dist_plan, rel.common)
           end
 
