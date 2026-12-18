@@ -1120,4 +1120,16 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
       end
     end
   end
+
+  it "uses official Substrait algebra.proto SetRel.SetOp wire enum values" do
+    Querious::Substrait::SubstraitSetOp::Unspecified.value.should eq(0)
+    Querious::Substrait::SubstraitSetOp::MinusPrimary.value.should eq(1)
+    Querious::Substrait::SubstraitSetOp::MinusMultiset.value.should eq(2)
+    Querious::Substrait::SubstraitSetOp::IntersectionPrimary.value.should eq(3)
+    Querious::Substrait::SubstraitSetOp::IntersectionMultiset.value.should eq(4)
+    Querious::Substrait::SubstraitSetOp::UnionDistinct.value.should eq(5)
+    Querious::Substrait::SubstraitSetOp::UnionAll.value.should eq(6)
+    Querious::Substrait::SubstraitSetOp::MinusPrimaryAll.value.should eq(7)
+    Querious::Substrait::SubstraitSetOp::IntersectionMultisetAll.value.should eq(8)
+  end
 end

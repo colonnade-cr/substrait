@@ -1664,16 +1664,16 @@ module Querious
     end
 
     enum SubstraitSetOp : Int32
-      Unspecified           = 0
-      MinusPrimary          = 1
-      MinusPrimaryAll       = 2
-      MinusMultiset         = 3
-      MinusMultisetAll      = 4
-      IntersectionPrimary   = 5
-      IntersectionMultiset  = 6
-      IntersectionMultisetAll = 7
-      UnionDistinct         = 8
-      UnionAll              = 9
+      Unspecified             = 0
+      MinusPrimary            = 1
+      MinusMultiset           = 2
+      IntersectionPrimary     = 3
+      IntersectionMultiset    = 4
+      UnionDistinct           = 5
+      UnionAll                = 6
+      MinusPrimaryAll         = 7
+      IntersectionMultisetAll = 8
+      MinusMultisetAll        = 9
     end
 
     enum WindowBoundsType : Int32
