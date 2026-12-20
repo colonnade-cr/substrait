@@ -137,6 +137,24 @@ module Querious
     # ------------------------------------------------------------------
     # Substrait Plan, Version & Extensions Messages
     # ------------------------------------------------------------------
+    alias FastWriterRef = Flight::Protobuf::FastWriterRef
+    alias SliceReader = Flight::Protobuf::SliceReader
+
+    EMPTY_STRINGS     = [] of String
+    EMPTY_TYPES       = [] of SubstraitType
+    EMPTY_FUNC_ARGS   = [] of FunctionArgument
+    EMPTY_SORT_FIELDS = [] of SortField
+    EMPTY_EXPRS       = [] of Expression
+    EMPTY_INT32S      = [] of Int32
+    EMPTY_GROUPINGS   = [] of AggregateGrouping
+    EMPTY_MEASURES    = [] of AggregateMeasure
+    EMPTY_URIS        = [] of SimpleExtensionURI
+    EMPTY_EXTS        = [] of SimpleExtensionDeclaration
+    EMPTY_PLAN_RELS   = [] of PlanRel
+    EMPTY_PROTO_ANYS  = [] of ProtoAny
+
+    SINGLE_INT32_ARRAYS = StaticArray(Array(Int32), 16).new { |i| [i] }
+
     struct Version
       getter major_number : UInt32
       getter minor_number : UInt32
@@ -153,23 +171,24 @@ module Querious
       )
       end
 
-      def to_proto : Bytes
-        w = ProtoWriter.new
+      def encode_to(w : FastWriterRef) : Nil
         w.write_uint32_field(1, @major_number)
         w.write_uint32_field(2, @minor_number)
         w.write_uint32_field(3, @patch_number)
         w.write_string_field(4, @git_hash)
         w.write_string_field(5, @producer)
-        w.to_slice
       end
 
-      def self.from_proto(bytes : Bytes) : Version
+      def to_proto : Bytes
+        Flight::Protobuf.encode_fast { |w| encode_to(w) }
+      end
+
+      def self.decode_from(r : SliceReader) : Version
         major = 0_u32
         minor = 0_u32
         patch = 0_u32
         git = ""
         prod = ""
-        r = ProtoReader.new(bytes)
         r.each_field do |fn, wt|
           case fn
           when 1 then major = r.read_uint32
@@ -182,6 +201,10 @@ module Querious
         end
         new(major, minor, patch, git, prod)
       end
+
+      def self.from_proto(bytes : Bytes) : Version
+        decode_from(SliceReader.new(bytes))
+      end
     end
 
     struct SimpleExtensionURI
@@ -191,17 +214,18 @@ module Querious
       def initialize(@extension_uri_anchor : UInt32, @uri : String)
       end
 
-      def to_proto : Bytes
-        w = ProtoWriter.new
+      def encode_to(w : FastWriterRef) : Nil
         w.write_uint32_field(1, @extension_uri_anchor)
         w.write_string_field(2, @uri)
-        w.to_slice
       end
 
-      def self.from_proto(bytes : Bytes) : SimpleExtensionURI
+      def to_proto : Bytes
+        Flight::Protobuf.encode_fast { |w| encode_to(w) }
+      end
+
+      def self.decode_from(r : SliceReader) : SimpleExtensionURI
         anchor = 0_u32
         uri = ""
-        r = ProtoReader.new(bytes)
         r.each_field do |fn, wt|
           case fn
           when 1 then anchor = r.read_uint32
@@ -210,6 +234,10 @@ module Querious
           end
         end
         new(anchor, uri)
+      end
+
+      def self.from_proto(bytes : Bytes) : SimpleExtensionURI
+        decode_from(SliceReader.new(bytes))
       end
     end
 
@@ -221,19 +249,20 @@ module Querious
       def initialize(@extension_uri_reference : UInt32, @type_anchor : UInt32, @name : String)
       end
 
-      def to_proto : Bytes
-        w = ProtoWriter.new
+      def encode_to(w : FastWriterRef) : Nil
         w.write_uint32_field(4, @extension_uri_reference)
         w.write_uint32_field(2, @type_anchor)
         w.write_string_field(3, @name)
-        w.to_slice
       end
 
-      def self.from_proto(bytes : Bytes) : ExtensionType
+      def to_proto : Bytes
+        Flight::Protobuf.encode_fast { |w| encode_to(w) }
+      end
+
+      def self.decode_from(r : SliceReader) : ExtensionType
         uri_ref = 0_u32
         anchor = 0_u32
         name = ""
-        r = ProtoReader.new(bytes)
         r.each_field do |fn, wt|
           case fn
           when 1, 4 then uri_ref = r.read_uint32
@@ -243,6 +272,10 @@ module Querious
           end
         end
         new(uri_ref, anchor, name)
+      end
+
+      def self.from_proto(bytes : Bytes) : ExtensionType
+        decode_from(SliceReader.new(bytes))
       end
     end
 
@@ -254,19 +287,20 @@ module Querious
       def initialize(@extension_uri_reference : UInt32, @type_variation_anchor : UInt32, @name : String)
       end
 
-      def to_proto : Bytes
-        w = ProtoWriter.new
+      def encode_to(w : FastWriterRef) : Nil
         w.write_uint32_field(4, @extension_uri_reference)
         w.write_uint32_field(2, @type_variation_anchor)
         w.write_string_field(3, @name)
-        w.to_slice
       end
 
-      def self.from_proto(bytes : Bytes) : ExtensionTypeVariation
+      def to_proto : Bytes
+        Flight::Protobuf.encode_fast { |w| encode_to(w) }
+      end
+
+      def self.decode_from(r : SliceReader) : ExtensionTypeVariation
         uri_ref = 0_u32
         anchor = 0_u32
         name = ""
-        r = ProtoReader.new(bytes)
         r.each_field do |fn, wt|
           case fn
           when 1, 4 then uri_ref = r.read_uint32
@@ -276,6 +310,10 @@ module Querious
           end
         end
         new(uri_ref, anchor, name)
+      end
+
+      def self.from_proto(bytes : Bytes) : ExtensionTypeVariation
+        decode_from(SliceReader.new(bytes))
       end
     end
 
@@ -287,19 +325,20 @@ module Querious
       def initialize(@extension_uri_reference : UInt32, @function_anchor : UInt32, @name : String)
       end
 
-      def to_proto : Bytes
-        w = ProtoWriter.new
+      def encode_to(w : FastWriterRef) : Nil
         w.write_uint32_field(4, @extension_uri_reference)
         w.write_uint32_field(2, @function_anchor)
         w.write_string_field(3, @name)
-        w.to_slice
       end
 
-      def self.from_proto(bytes : Bytes) : ExtensionFunction
+      def to_proto : Bytes
+        Flight::Protobuf.encode_fast { |w| encode_to(w) }
+      end
+
+      def self.decode_from(r : SliceReader) : ExtensionFunction
         uri_ref = 0_u32
         anchor = 0_u32
         name = ""
-        r = ProtoReader.new(bytes)
         r.each_field do |fn, wt|
           case fn
           when 1, 4 then uri_ref = r.read_uint32
@@ -309,6 +348,10 @@ module Querious
           end
         end
         new(uri_ref, anchor, name)
+      end
+
+      def self.from_proto(bytes : Bytes) : ExtensionFunction
+        decode_from(SliceReader.new(bytes))
       end
     end
 
@@ -332,32 +375,37 @@ module Querious
         new(extension_type: ExtensionType.new(uri_ref, anchor, name))
       end
 
-      def to_proto : Bytes
-        w = ProtoWriter.new
+      def encode_to(w : FastWriterRef) : Nil
         if et = @extension_type
-          w.write_message_field(1, et.to_proto)
+          w.write_message(1) { et.encode_to(w) }
         elsif etv = @extension_type_variation
-          w.write_message_field(2, etv.to_proto)
+          w.write_message(2) { etv.encode_to(w) }
         elsif ef = @extension_function
-          w.write_message_field(3, ef.to_proto)
+          w.write_message(3) { ef.encode_to(w) }
         end
-        w.to_slice
       end
 
-      def self.from_proto(bytes : Bytes) : SimpleExtensionDeclaration
+      def to_proto : Bytes
+        Flight::Protobuf.encode_fast { |w| encode_to(w) }
+      end
+
+      def self.decode_from(r : SliceReader) : SimpleExtensionDeclaration
         et : ExtensionType? = nil
         etv : ExtensionTypeVariation? = nil
         ef : ExtensionFunction? = nil
-        r = ProtoReader.new(bytes)
         r.each_field do |fn, wt|
           case fn
-          when 1 then et = ExtensionType.from_proto(r.read_bytes)
-          when 2 then etv = ExtensionTypeVariation.from_proto(r.read_bytes)
-          when 3 then ef = ExtensionFunction.from_proto(r.read_bytes)
+          when 1 then et = ExtensionType.decode_from(r.read_sub_reader)
+          when 2 then etv = ExtensionTypeVariation.decode_from(r.read_sub_reader)
+          when 3 then ef = ExtensionFunction.decode_from(r.read_sub_reader)
           else        r.skip(wt)
           end
         end
         new(et, etv, ef)
+      end
+
+      def self.from_proto(bytes : Bytes) : SimpleExtensionDeclaration
+        decode_from(SliceReader.new(bytes))
       end
     end
 
@@ -368,25 +416,30 @@ module Querious
       def initialize(@type_url : String = "", @value : Bytes = Bytes.empty)
       end
 
-      def to_proto : Bytes
-        w = ProtoWriter.new
+      def encode_to(w : FastWriterRef) : Nil
         w.write_string_field(1, @type_url)
         w.write_bytes_field(2, @value)
-        w.to_slice
       end
 
-      def self.from_proto(bytes : Bytes) : ProtoAny
+      def to_proto : Bytes
+        Flight::Protobuf.encode_fast { |w| encode_to(w) }
+      end
+
+      def self.decode_from(r : SliceReader) : ProtoAny
         type_url = ""
         value = Bytes.empty
-        r = ProtoReader.new(bytes)
         r.each_field do |fn, wt|
           case fn
           when 1 then type_url = r.read_string
-          when 2 then value = r.read_bytes.dup
+          when 2 then value = r.read_bytes
           else        r.skip(wt)
           end
         end
         new(type_url, value)
+      end
+
+      def self.from_proto(bytes : Bytes) : ProtoAny
+        decode_from(SliceReader.new(bytes))
       end
     end
 
@@ -400,27 +453,32 @@ module Querious
       )
       end
 
-      def to_proto : Bytes
-        w = ProtoWriter.new
-        @optimizations.each { |opt| w.write_message_field(1, opt.to_proto) }
+      def encode_to(w : FastWriterRef) : Nil
+        @optimizations.each { |opt| w.write_message(1) { opt.encode_to(w) } }
         if enh = @enhancement
-          w.write_message_field(2, enh.to_proto)
+          w.write_message(2) { enh.encode_to(w) }
         end
-        w.to_slice
       end
 
-      def self.from_proto(bytes : Bytes) : AdvancedExtension
+      def to_proto : Bytes
+        Flight::Protobuf.encode_fast { |w| encode_to(w) }
+      end
+
+      def self.decode_from(r : SliceReader) : AdvancedExtension
         opts = [] of ProtoAny
         enh : ProtoAny? = nil
-        r = ProtoReader.new(bytes)
         r.each_field do |fn, wt|
           case fn
-          when 1 then opts << ProtoAny.from_proto(r.read_bytes)
-          when 2 then enh = ProtoAny.from_proto(r.read_bytes)
+          when 1 then opts << ProtoAny.decode_from(r.read_sub_reader)
+          when 2 then enh = ProtoAny.decode_from(r.read_sub_reader)
           else        r.skip(wt)
           end
         end
         new(opts, enh)
+      end
+
+      def self.from_proto(bytes : Bytes) : AdvancedExtension
+        decode_from(SliceReader.new(bytes))
       end
     end
 
@@ -480,70 +538,88 @@ module Querious
         @type_variation_reference : UInt32 = 0_u32,
         @precision : Int32 = 0,
         @type_reference : UInt32 = 0_u32,
-        @struct_types : Array(SubstraitType) = [] of SubstraitType,
+        @struct_types : Array(SubstraitType) = EMPTY_TYPES,
         @scale : Int32 = 0,
         @length : Int32 = 0,
       )
+      end
+
+      PRIMITIVE_SINGLETONS = begin
+        tbl = StaticArray(SubstraitType?, 111).new(nil)
+        simple_tags = {
+          TypeTag::Boolean, TypeTag::I8, TypeTag::I16, TypeTag::I32, TypeTag::I64,
+          TypeTag::FP32, TypeTag::FP64, TypeTag::String, TypeTag::Binary,
+          TypeTag::Timestamp, TypeTag::Date, TypeTag::Time, TypeTag::IntervalYear,
+          TypeTag::TimestampTZ, TypeTag::UUID,
+        }
+        nullabilities = {Nullability::Unspecified, Nullability::Nullable, Nullability::Required}
+        simple_tags.each do |t|
+          nullabilities.each do |n|
+            tbl[t.value * 3 + n.value] = SubstraitType.new(t, n, 0_u32, 0, 0_u32, EMPTY_TYPES, 0, 0)
+          end
+        end
+        tbl
       end
 
       def nullable? : Bool
         @nullability != Nullability::Required
       end
 
-      def to_proto : Bytes
-        w = ProtoWriter.new
-        sub = ProtoWriter.new
-        case @tag
-        when .boolean?, .i8?, .i16?, .i32?, .i64?, .fp32?, .fp64?, .string?, .binary?, .timestamp?, .date?, .time?, .interval_year?, .timestamp_tz?, .uuid?
-          sub.write_uint32_field(1, @type_variation_reference)
-          sub.write_int32_field(2, @nullability.value)
-        when .interval_day?
-          sub.write_uint32_field(1, @type_variation_reference)
-          sub.write_int32_field(2, @nullability.value)
-          sub.write_int32_field(3, @precision)
-        when .fixed_char?, .var_char?, .fixed_binary?
-          sub.write_int32_field(1, @length)
-          sub.write_uint32_field(2, @type_variation_reference)
-          sub.write_int32_field(3, @nullability.value)
-        when .decimal?
-          sub.write_int32_field(1, @scale)
-          sub.write_int32_field(2, @precision)
-          sub.write_uint32_field(3, @type_variation_reference)
-          sub.write_int32_field(4, @nullability.value)
-        when .precision_timestamp?, .precision_timestamp_tz?, .interval_compound?, .precision_time?
-          sub.write_int32_field(1, @precision)
-          sub.write_uint32_field(2, @type_variation_reference)
-          sub.write_int32_field(3, @nullability.value)
-        when .struct?
-          @struct_types.each { |t| sub.write_message_field(1, t.to_proto) }
-          sub.write_uint32_field(2, @type_variation_reference)
-          sub.write_int32_field(3, @nullability.value)
-        when .list?
-          if elem = @struct_types.first?
-            sub.write_message_field(1, elem.to_proto)
+      def encode_to(w : FastWriterRef) : Nil
+        w.write_message(@tag.value) do
+          case @tag
+          when .boolean?, .i8?, .i16?, .i32?, .i64?, .fp32?, .fp64?, .string?, .binary?, .timestamp?, .date?, .time?, .interval_year?, .timestamp_tz?, .uuid?
+            w.write_uint32_field(1, @type_variation_reference)
+            w.write_int32_field(2, @nullability.value)
+          when .interval_day?
+            w.write_uint32_field(1, @type_variation_reference)
+            w.write_int32_field(2, @nullability.value)
+            w.write_int32_field(3, @precision)
+          when .fixed_char?, .var_char?, .fixed_binary?
+            w.write_int32_field(1, @length)
+            w.write_uint32_field(2, @type_variation_reference)
+            w.write_int32_field(3, @nullability.value)
+          when .decimal?
+            w.write_int32_field(1, @scale)
+            w.write_int32_field(2, @precision)
+            w.write_uint32_field(3, @type_variation_reference)
+            w.write_int32_field(4, @nullability.value)
+          when .precision_timestamp?, .precision_timestamp_tz?, .interval_compound?, .precision_time?
+            w.write_int32_field(1, @precision)
+            w.write_uint32_field(2, @type_variation_reference)
+            w.write_int32_field(3, @nullability.value)
+          when .struct?
+            @struct_types.each { |t| w.write_message(1) { t.encode_to(w) } }
+            w.write_uint32_field(2, @type_variation_reference)
+            w.write_int32_field(3, @nullability.value)
+          when .list?
+            if elem = @struct_types.first?
+              w.write_message(1) { elem.encode_to(w) }
+            end
+            w.write_uint32_field(2, @type_variation_reference)
+            w.write_int32_field(3, @nullability.value)
+          when .map?
+            if k = @struct_types[0]?
+              w.write_message(1) { k.encode_to(w) }
+            end
+            if v = @struct_types[1]?
+              w.write_message(2) { v.encode_to(w) }
+            end
+            w.write_uint32_field(3, @type_variation_reference)
+            w.write_int32_field(4, @nullability.value)
+          when .user_defined?
+            w.write_uint32_field(1, @type_reference)
+            w.write_uint32_field(2, @type_variation_reference)
+            w.write_int32_field(3, @nullability.value)
           end
-          sub.write_uint32_field(2, @type_variation_reference)
-          sub.write_int32_field(3, @nullability.value)
-        when .map?
-          if k = @struct_types[0]?
-            sub.write_message_field(1, k.to_proto)
-          end
-          if v = @struct_types[1]?
-            sub.write_message_field(2, v.to_proto)
-          end
-          sub.write_uint32_field(3, @type_variation_reference)
-          sub.write_int32_field(4, @nullability.value)
-        when .user_defined?
-          sub.write_uint32_field(1, @type_reference)
-          sub.write_uint32_field(2, @type_variation_reference)
-          sub.write_int32_field(3, @nullability.value)
         end
-        w.write_message_field(@tag.value, sub.to_slice)
-        w.to_slice
       end
 
-      def self.from_proto(bytes : Bytes) : SubstraitType
-        r = ProtoReader.new(bytes)
+      def to_proto : Bytes
+        Flight::Protobuf.encode_fast { |w| encode_to(w) }
+      end
+
+      def self.decode_from(r : SliceReader) : SubstraitType
         r.each_field do |fn, wt|
           if wt == Flight::Protobuf::WIRE_LEN
             tag = case fn
@@ -551,22 +627,20 @@ module Querious
                   when 38 then TypeTag::PrecisionTimestampTZ
                   else         TypeTag.from_value?(fn)
                   end
-            return decode_variant(tag, r.read_bytes) if tag
+            return decode_variant(tag, r.read_sub_reader) if tag
           end
           r.skip(wt)
         end
         raise Error.new("Empty or unsupported substrait.Type message")
       end
 
-      private def self.decode_variant(tag : TypeTag, bytes : Bytes) : SubstraitType
+      def self.from_proto(bytes : Bytes) : SubstraitType
+        decode_from(SliceReader.new(bytes))
+      end
+
+      private def self.decode_variant(tag : TypeTag, r : SliceReader) : SubstraitType
         var_ref = 0_u32
         nullability = Nullability::Unspecified
-        precision = 0
-        scale = 0
-        length = 0
-        type_ref = 0_u32
-        struct_types = [] of SubstraitType
-        r = ProtoReader.new(bytes)
         case tag
         when .boolean?, .i8?, .i16?, .i32?, .i64?, .fp32?, .fp64?, .string?, .binary?, .timestamp?, .date?, .time?, .interval_year?, .timestamp_tz?, .uuid?
           r.each_field do |fn, wt|
@@ -576,6 +650,20 @@ module Querious
             else        r.skip(wt)
             end
           end
+          if var_ref == 0_u32
+            if cached = PRIMITIVE_SINGLETONS.to_unsafe[tag.value * 3 + nullability.value]
+              return cached
+            end
+          end
+          return new(tag, nullability, var_ref, 0, 0_u32, EMPTY_TYPES, 0, 0)
+        end
+
+        precision = 0
+        scale = 0
+        length = 0
+        type_ref = 0_u32
+        struct_types : Array(SubstraitType)? = nil
+        case tag
         when .interval_day?
           r.each_field do |fn, wt|
             case fn
@@ -616,7 +704,9 @@ module Querious
         when .struct?
           r.each_field do |fn, wt|
             case fn
-            when 1 then struct_types << SubstraitType.from_proto(r.read_bytes)
+            when 1
+              st = struct_types ||= Array(SubstraitType).new(4)
+              st << SubstraitType.decode_from(r.read_sub_reader)
             when 2 then var_ref = r.read_uint32
             when 3 then nullability = Nullability.from_value?(r.read_int32) || Nullability::Unspecified
             else        r.skip(wt)
@@ -625,7 +715,9 @@ module Querious
         when .list?
           r.each_field do |fn, wt|
             case fn
-            when 1 then struct_types << SubstraitType.from_proto(r.read_bytes)
+            when 1
+              st = struct_types ||= Array(SubstraitType).new(1)
+              st << SubstraitType.decode_from(r.read_sub_reader)
             when 2 then var_ref = r.read_uint32
             when 3 then nullability = Nullability.from_value?(r.read_int32) || Nullability::Unspecified
             else        r.skip(wt)
@@ -636,15 +728,19 @@ module Querious
           val_t : SubstraitType? = nil
           r.each_field do |fn, wt|
             case fn
-            when 1 then key_t = SubstraitType.from_proto(r.read_bytes)
-            when 2 then val_t = SubstraitType.from_proto(r.read_bytes)
+            when 1 then key_t = SubstraitType.decode_from(r.read_sub_reader)
+            when 2 then val_t = SubstraitType.decode_from(r.read_sub_reader)
             when 3 then var_ref = r.read_uint32
             when 4 then nullability = Nullability.from_value?(r.read_int32) || Nullability::Unspecified
             else        r.skip(wt)
             end
           end
-          struct_types << key_t if key_t
-          struct_types << val_t if val_t
+          if key_t || val_t
+            st = Array(SubstraitType).new(2)
+            st << key_t if key_t
+            st << val_t if val_t
+            struct_types = st
+          end
         when .user_defined?
           r.each_field do |fn, wt|
             case fn
@@ -655,7 +751,7 @@ module Querious
             end
           end
         end
-        new(tag, nullability, var_ref, precision, type_ref, struct_types, scale, length)
+        new(tag, nullability, var_ref, precision, type_ref, struct_types || EMPTY_TYPES, scale, length)
       end
     end
 
@@ -665,35 +761,40 @@ module Querious
       getter nullability : Nullability
 
       def initialize(
-        @names : Array(String) = [] of String,
-        @struct_types : Array(SubstraitType) = [] of SubstraitType,
+        @names : Array(String) = EMPTY_STRINGS,
+        @struct_types : Array(SubstraitType) = EMPTY_TYPES,
         @nullability : Nullability = Nullability::Required,
       )
       end
 
-      def to_proto : Bytes
-        w = ProtoWriter.new
-        @names.each { |n| w.write_string_field_always(1, n) }
-        st = ProtoWriter.new
-        @struct_types.each { |t| st.write_message_field(1, t.to_proto) }
-        st.write_int32_field(3, @nullability.value)
-        w.write_message_field(2, st.to_slice)
-        w.to_slice
+      def encode_to(w : FastWriterRef) : Nil
+        @names.each { |n| w.write_string_field(1, n, emit_empty: true) }
+        w.write_message(2) do
+          @struct_types.each { |t| w.write_message(1) { t.encode_to(w) } }
+          w.write_int32_field(3, @nullability.value)
+        end
       end
 
-      def self.from_proto(bytes : Bytes) : NamedStruct
-        names = [] of String
-        types = [] of SubstraitType
+      def to_proto : Bytes
+        Flight::Protobuf.encode_fast { |w| encode_to(w) }
+      end
+
+      def self.decode_from(r : SliceReader) : NamedStruct
+        names : Array(String)? = nil
+        types : Array(SubstraitType)? = nil
         nullability = Nullability::Unspecified
-        r = ProtoReader.new(bytes)
         r.each_field do |fn, wt|
           case fn
-          when 1 then names << r.read_string
+          when 1
+            ns = names ||= Array(String).new(8)
+            ns << r.read_string
           when 2
-            sr = ProtoReader.new(r.read_bytes)
+            sr = r.read_sub_reader
+            est = names.try(&.size) || 4
+            ts = types ||= Array(SubstraitType).new(est > 0 ? est : 4)
             sr.each_field do |sfn, swt|
               case sfn
-              when 1 then types << SubstraitType.from_proto(sr.read_bytes)
+              when 1 then ts << SubstraitType.decode_from(sr.read_sub_reader)
               when 3 then nullability = Nullability.from_value?(sr.read_int32) || Nullability::Unspecified
               else        sr.skip(swt)
               end
@@ -702,7 +803,11 @@ module Querious
             r.skip(wt)
           end
         end
-        new(names, types, nullability)
+        new(names || EMPTY_STRINGS, types || EMPTY_TYPES, nullability)
+      end
+
+      def self.from_proto(bytes : Bytes) : NamedStruct
+        decode_from(SliceReader.new(bytes))
       end
     end
 
@@ -715,27 +820,28 @@ module Querious
       def initialize(@fields : Array(Int32))
       end
 
-      def to_proto : Bytes
-        ss = ProtoWriter.new
-        @fields.each do |idx|
-          item = ProtoWriter.new
-          item.write_int32_field(1, idx)
-          ss.write_message_field(1, item.to_slice)
+      def encode_to(w : FastWriterRef) : Nil
+        w.write_message(1) do
+          @fields.each do |idx|
+            w.write_message(1) do
+              w.write_int32_field(1, idx)
+            end
+          end
         end
-        w = ProtoWriter.new
-        w.write_message_field(1, ss.to_slice)
-        w.to_slice
       end
 
-      def self.from_proto(bytes : Bytes) : MaskExpression
+      def to_proto : Bytes
+        Flight::Protobuf.encode_fast { |w| encode_to(w) }
+      end
+
+      def self.decode_from(r : SliceReader) : MaskExpression
         fields = [] of Int32
-        r = ProtoReader.new(bytes)
         r.each_field do |fn, wt|
           if fn == 1
-            sr = ProtoReader.new(r.read_bytes)
+            sr = r.read_sub_reader
             sr.each_field do |sfn, swt|
               if sfn == 1
-                ir = ProtoReader.new(sr.read_bytes)
+                ir = sr.read_sub_reader
                 idx = 0
                 ir.each_field do |ifn, iwt|
                   ifn == 1 ? (idx = ir.read_int32) : ir.skip(iwt)
@@ -750,6 +856,10 @@ module Querious
           end
         end
         new(fields)
+      end
+
+      def self.from_proto(bytes : Bytes) : MaskExpression
+        decode_from(SliceReader.new(bytes))
       end
     end
 
@@ -817,23 +927,30 @@ module Querious
     end
 
     abstract class Expression
-      abstract def to_proto : Bytes
+      abstract def encode_to(w : FastWriterRef) : Nil
 
-      def self.from_proto(bytes : Bytes) : Expression
-        r = ProtoReader.new(bytes)
+      def to_proto : Bytes
+        Flight::Protobuf.encode_fast { |w| encode_to(w) }
+      end
+
+      def self.decode_from(r : SliceReader) : Expression
         r.each_field do |fn, wt|
           case fn
-          when  1 then return LiteralExpression.from_proto_inner(r.read_bytes)
-          when  2 then return FieldReferenceExpression.from_proto_inner(r.read_bytes)
-          when  3 then return ScalarFunctionExpression.from_proto_inner(r.read_bytes)
-          when  5 then return WindowFunctionExpression.from_proto_inner(r.read_bytes)
-          when  6 then return IfThenExpression.from_proto_inner(r.read_bytes)
-          when  8 then return SingularOrListExpression.from_proto_inner(r.read_bytes)
-          when 11 then return CastExpression.from_proto_inner(r.read_bytes)
+          when  1 then return LiteralExpression.decode_inner(r.read_sub_reader)
+          when  2 then return FieldReferenceExpression.decode_inner(r.read_sub_reader)
+          when  3 then return ScalarFunctionExpression.decode_inner(r.read_sub_reader)
+          when  5 then return WindowFunctionExpression.decode_inner(r.read_sub_reader)
+          when  6 then return IfThenExpression.decode_inner(r.read_sub_reader)
+          when  8 then return SingularOrListExpression.decode_inner(r.read_sub_reader)
+          when 11 then return CastExpression.decode_inner(r.read_sub_reader)
           else         r.skip(wt)
           end
         end
         raise UnsupportedError.new("Unsupported or empty substrait.Expression variant")
+      end
+
+      def self.from_proto(bytes : Bytes) : Expression
+        decode_from(SliceReader.new(bytes))
       end
     end
 
@@ -859,74 +976,70 @@ module Querious
       )
       end
 
-      def to_proto : Bytes
-        inner = ProtoWriter.new
-        case @kind
-        when .boolean?
-          inner.write_bool_field(1, @value.as(Bool), emit_default: true)
-        when .i8?
-          inner.write_int32_field(2, @value.as(Int8).to_i32, emit_default: true)
-        when .i16?
-          inner.write_int32_field(3, @value.as(Int16).to_i32, emit_default: true)
-        when .i32?
-          inner.write_int32_field(5, @value.as(Int32), emit_default: true)
-        when .i64?
-          inner.write_int64_field(7, @value.as(Int64), emit_default: true)
-        when .fp32?
-          inner.write_float_field(10, @value.as(Float32), emit_default: true)
-        when .fp64?
-          inner.write_double_field(11, @value.as(Float64), emit_default: true)
-        when .string?
-          inner.write_string_field_always(12, @value.as(String))
-        when .binary?
-          inner.write_bytes_field_always(13, @value.as(Bytes))
-        when .timestamp?
-          inner.write_int64_field(14, @value.as(Int64), emit_default: true)
-        when .date?
-          inner.write_int32_field(16, @value.as(Int32), emit_default: true)
-        when .time?
-          inner.write_int64_field(17, @value.as(Int64), emit_default: true)
-        when .fixed_char?
-          inner.write_string_field_always(21, @value.as(String))
-        when .var_char?
-          vc = ProtoWriter.new
-          vc.write_string_field_always(1, @value.as(String))
-          inner.write_message_field(22, vc.to_slice)
-        when .fixed_binary?
-          inner.write_bytes_field_always(23, @value.as(Bytes))
-        when .timestamp_tz?
-          inner.write_int64_field(27, @value.as(Int64), emit_default: true)
-        when .uuid?
-          inner.write_bytes_field_always(28, @value.as(Bytes))
-        when .null?
-          nt = @null_type || raise Error.new("Null LiteralExpression missing null_type")
-          inner.write_message_field(29, nt.to_proto)
-        when .user_defined?
-          ud = ProtoWriter.new
-          ud.write_uint32_field(1, @type_reference)
-          # google.protobuf.Any: field 1 = type_url, field 2 = raw bytes
-          any_w = ProtoWriter.new
-          any_w.write_string_field(1, "urn:querious:uint")
-          val_w = ProtoWriter.new
-          val_w.write_varint_field(1, @value.as(UInt64))
-          any_w.write_bytes_field_always(2, val_w.to_slice)
-          ud.write_message_field(2, any_w.to_slice)
-          inner.write_message_field(33, ud.to_slice)
-        when .precision_timestamp?, .precision_timestamp_tz?, .precision_time?
-          pt = ProtoWriter.new
-          pt.write_int32_field(1, @precision)
-          pt.write_int64_field(2, @value.as(Int64))
-          inner.write_message_field(@kind.value, pt.to_slice)
+      def encode_to(w : FastWriterRef) : Nil
+        w.write_message(1) do
+          case @kind
+          when .boolean?
+            w.write_bool_field(1, @value.as(Bool), emit_default: true)
+          when .i8?
+            w.write_int32_field(2, @value.as(Int8).to_i32, emit_default: true)
+          when .i16?
+            w.write_int32_field(3, @value.as(Int16).to_i32, emit_default: true)
+          when .i32?
+            w.write_int32_field(5, @value.as(Int32), emit_default: true)
+          when .i64?
+            w.write_int64_field(7, @value.as(Int64), emit_default: true)
+          when .fp32?
+            w.write_float_field(10, @value.as(Float32), emit_default: true)
+          when .fp64?
+            w.write_double_field(11, @value.as(Float64), emit_default: true)
+          when .string?
+            w.write_string_field(12, @value.as(String), emit_empty: true)
+          when .binary?
+            w.write_bytes_field(13, @value.as(Bytes), emit_empty: true)
+          when .timestamp?
+            w.write_int64_field(14, @value.as(Int64), emit_default: true)
+          when .date?
+            w.write_int32_field(16, @value.as(Int32), emit_default: true)
+          when .time?
+            w.write_int64_field(17, @value.as(Int64), emit_default: true)
+          when .fixed_char?
+            w.write_string_field(21, @value.as(String), emit_empty: true)
+          when .var_char?
+            w.write_message(22) do
+              w.write_string_field(1, @value.as(String), emit_empty: true)
+            end
+          when .fixed_binary?
+            w.write_bytes_field(23, @value.as(Bytes), emit_empty: true)
+          when .timestamp_tz?
+            w.write_int64_field(27, @value.as(Int64), emit_default: true)
+          when .uuid?
+            w.write_bytes_field(28, @value.as(Bytes), emit_empty: true)
+          when .null?
+            nt = @null_type || raise Error.new("Null LiteralExpression missing null_type")
+            w.write_message(29) { nt.encode_to(w) }
+          when .user_defined?
+            w.write_message(33) do
+              w.write_uint32_field(1, @type_reference)
+              w.write_message(2) do
+                w.write_string_field(1, "urn:querious:uint")
+                w.write_message(2) do
+                  w.write_varint_field(1, @value.as(UInt64))
+                end
+              end
+            end
+          when .precision_timestamp?, .precision_timestamp_tz?, .precision_time?
+            w.write_message(@kind.value) do
+              w.write_int32_field(1, @precision)
+              w.write_int64_field(2, @value.as(Int64))
+            end
+          end
+          w.write_bool_field(50, @nullable)
+          w.write_uint32_field(51, @type_variation_reference)
         end
-        inner.write_bool_field(50, @nullable)
-        inner.write_uint32_field(51, @type_variation_reference)
-
-        w = ProtoWriter.new
-        w.write_message_field(1, inner.to_slice)
-        w.to_slice
       end
 
-      def self.from_proto_inner(bytes : Bytes) : LiteralExpression
+      def self.decode_inner(r : SliceReader) : LiteralExpression
         kind : LiteralKind? = nil
         value : Value = nil
         null_type : SubstraitType? = nil
@@ -935,7 +1048,6 @@ module Querious
         nullable = false
         type_var_ref = 0_u32
 
-        r = ProtoReader.new(bytes)
         r.each_field do |fn, wt|
           case fn
           when 1
@@ -964,7 +1076,7 @@ module Querious
             value = r.read_string
           when 13
             kind = LiteralKind::Binary
-            value = r.read_bytes.dup
+            value = r.read_bytes
           when 14
             kind = LiteralKind::Timestamp
             value = r.read_int64
@@ -976,7 +1088,7 @@ module Querious
             value = r.read_int64
           when 19
             kind = LiteralKind::IntervalYearToMonth
-            ir = ProtoReader.new(r.read_bytes)
+            ir = r.read_sub_reader
             years = 0
             months = 0
             ir.each_field do |ifn, iwt|
@@ -989,7 +1101,7 @@ module Querious
             value = years * 12 + months
           when 20
             kind = LiteralKind::IntervalDayToSecond
-            ir = ProtoReader.new(r.read_bytes)
+            ir = r.read_sub_reader
             days = 0
             secs = 0
             micros = 0
@@ -1023,7 +1135,7 @@ module Querious
             value = r.read_string
           when 22
             kind = LiteralKind::VarChar
-            vr = ProtoReader.new(r.read_bytes)
+            vr = r.read_sub_reader
             str = ""
             vr.each_field do |vfn, vwt|
               vfn == 1 ? (str = vr.read_string) : vr.skip(vwt)
@@ -1031,15 +1143,15 @@ module Querious
             value = str
           when 23
             kind = LiteralKind::FixedBinary
-            value = r.read_bytes.dup
+            value = r.read_bytes
           when 24
             kind = LiteralKind::Decimal
-            dr = ProtoReader.new(r.read_bytes)
+            dr = r.read_sub_reader
             raw = Bytes.empty
             scale = 0
             dr.each_field do |dfn, dwt|
               case dfn
-              when 1 then raw = dr.read_bytes
+              when 1 then raw = dr.read_slice
               when 2 then precision = dr.read_int32
               when 3 then scale = dr.read_int32
               else        dr.skip(dwt)
@@ -1057,14 +1169,14 @@ module Querious
             value = dec_val
           when 25
             kind = LiteralKind::Struct
-            value = r.read_bytes.dup
+            value = r.read_bytes
           when 26
             kind = LiteralKind::Map
-            value = r.read_bytes.dup
+            value = r.read_bytes
           when 27
             if wt == Flight::Protobuf::WIRE_LEN
               kind = LiteralKind::Null
-              null_type = SubstraitType.from_proto(r.read_bytes)
+              null_type = SubstraitType.decode_from(r.read_sub_reader)
               nullable = true
             else
               kind = LiteralKind::TimestampTZ
@@ -1072,37 +1184,37 @@ module Querious
             end
           when 28
             kind = LiteralKind::UUID
-            value = r.read_bytes.dup
+            value = r.read_bytes
           when 29
             if wt == Flight::Protobuf::WIRE_VARINT
               kind = LiteralKind::TimestampTZ
               value = r.read_int64
             else
               kind = LiteralKind::Null
-              null_type = SubstraitType.from_proto(r.read_bytes)
+              null_type = SubstraitType.decode_from(r.read_sub_reader)
               nullable = true
             end
           when 30
             kind = LiteralKind::List
-            value = r.read_bytes.dup
+            value = r.read_bytes
           when 31
             kind = LiteralKind::EmptyList
-            value = r.read_bytes.dup
+            value = r.read_bytes
           when 32
             kind = LiteralKind::EmptyMap
-            value = r.read_bytes.dup
+            value = r.read_bytes
           when 33
             kind = LiteralKind::UserDefined
-            ur = ProtoReader.new(r.read_bytes)
+            ur = r.read_sub_reader
             uval = 0_u64
             ur.each_field do |ufn, uwt|
               case ufn
               when 1 then type_ref = ur.read_uint32
               when 2
-                ar = ProtoReader.new(ur.read_bytes)
+                ar = ur.read_sub_reader
                 ar.each_field do |afn, awt|
                   if afn == 2
-                    vr = ProtoReader.new(ar.read_bytes)
+                    vr = ar.read_sub_reader
                     vr.each_field do |vfn, vwt|
                       vfn == 1 ? (uval = vr.read_varint) : vr.skip(vwt)
                     end
@@ -1121,7 +1233,7 @@ module Querious
                    when 35 then LiteralKind::PrecisionTimestampTZ
                    else         LiteralKind::PrecisionTime
                    end
-            pr = ProtoReader.new(r.read_bytes)
+            pr = r.read_sub_reader
             ts_val = 0_i64
             pr.each_field do |pfn, pwt|
               case pfn
@@ -1133,7 +1245,7 @@ module Querious
             value = ts_val
           when 36
             kind = LiteralKind::IntervalCompound
-            value = r.read_bytes.dup
+            value = r.read_bytes
           when 50
             nullable = r.read_bool
           when 51
@@ -1145,6 +1257,10 @@ module Querious
 
         k = kind || raise Error.new("Empty or unsupported substrait.Expression.Literal")
         new(k, value, null_type, precision, type_ref, nullable, type_var_ref)
+      end
+
+      def self.from_proto_inner(bytes : Bytes) : LiteralExpression
+        decode_inner(SliceReader.new(bytes))
       end
     end
 
@@ -1160,45 +1276,38 @@ module Querious
       )
       end
 
-      def to_proto : Bytes
-        # ReferenceSegment.StructField: field 1 = int32 field
-        sf = ProtoWriter.new
-        sf.write_int32_field(1, @field_index)
+      ROOT_FIELD_REFS          = StaticArray(FieldReferenceExpression, 64).new { |i| FieldReferenceExpression.new(i, true, nil) }
+      SINGLE_FIELD_EXPR_ARRAYS = StaticArray(Array(Expression), 64).new { |i| [ROOT_FIELD_REFS[i].as(Expression)] }
+      SINGLE_FIELD_ARG_ARRAYS  = StaticArray(Array(FunctionArgument), 64).new { |i| [FunctionArgument.new(value: ROOT_FIELD_REFS[i])] }
 
-        # ReferenceSegment: field 2 = StructField struct_field
-        seg = ProtoWriter.new
-        seg.write_message_field(2, sf.to_slice)
-
-        # FieldReference: field 1 = direct_reference, field 4 = root_reference / field 5 = outer_reference
-        fr = ProtoWriter.new
-        fr.write_message_field(1, seg.to_slice)
-        if steps = @outer_reference_steps
-          outer = ProtoWriter.new
-          outer.write_uint32_field(1, steps)
-          fr.write_message_field(5, outer.to_slice)
-        elsif @root_reference
-          fr.write_message_field(4, Bytes.empty)
+      def encode_to(w : FastWriterRef) : Nil
+        w.write_message(2) do
+          w.write_message(1) do
+            w.write_message(2) do
+              w.write_int32_field(1, @field_index)
+            end
+          end
+          if steps = @outer_reference_steps
+            w.write_message(5) do
+              w.write_uint32_field(1, steps)
+            end
+          elsif @root_reference
+            w.write_empty_message_field(4)
+          end
         end
-
-        w = ProtoWriter.new
-        w.write_message_field(2, fr.to_slice)
-        w.to_slice
       end
 
-      def self.from_proto_inner(bytes : Bytes) : FieldReferenceExpression
+      def self.decode_inner(r : SliceReader) : FieldReferenceExpression
         field_idx = 0
         is_root = false
         outer_steps : UInt32? = nil
-        r = ProtoReader.new(bytes)
         r.each_field do |fn, wt|
           case fn
           when 1
-            # ReferenceSegment
-            sr = ProtoReader.new(r.read_bytes)
+            sr = r.read_sub_reader
             sr.each_field do |sfn, swt|
               if sfn == 2
-                # StructField
-                sfr = ProtoReader.new(sr.read_bytes)
+                sfr = sr.read_sub_reader
                 sfr.each_field do |ffn, fwt|
                   ffn == 1 ? (field_idx = sfr.read_int32) : sfr.skip(fwt)
                 end
@@ -1207,15 +1316,14 @@ module Querious
               end
             end
           when 3
-            # Expression root_type (or empty RootReference in legacy encoders)
-            slice = r.read_bytes
+            slice = r.read_slice
             is_root = true if slice.empty?
           when 4
             r.skip(wt)
             is_root = true
           when 5
             steps = 0_u32
-            outr = ProtoReader.new(r.read_bytes)
+            outr = r.read_sub_reader
             outr.each_field do |ofn, owt|
               ofn == 1 ? (steps = outr.read_uint32) : outr.skip(owt)
             end
@@ -1224,7 +1332,14 @@ module Querious
             r.skip(wt)
           end
         end
+        if outer_steps.nil? && field_idx >= 0 && field_idx < 64
+          return ROOT_FIELD_REFS.to_unsafe[field_idx]
+        end
         new(field_idx, is_root || outer_steps.nil?, outer_steps)
+      end
+
+      def self.from_proto_inner(bytes : Bytes) : FieldReferenceExpression
+        decode_inner(SliceReader.new(bytes))
       end
     end
 
@@ -1235,28 +1350,31 @@ module Querious
       def initialize(@value : Expression, @options : Array(Expression))
       end
 
-      def to_proto : Bytes
-        inner = ProtoWriter.new
-        inner.write_message_field(1, @value.to_proto)
-        @options.each { |opt| inner.write_message_field(2, opt.to_proto) }
+      def encode_to(w : FastWriterRef) : Nil
+        w.write_message(8) do
+          w.write_message(1) { @value.encode_to(w) }
+          @options.each { |opt| w.write_message(2) { opt.encode_to(w) } }
+        end
+      end
 
-        w = ProtoWriter.new
-        w.write_message_field(8, inner.to_slice)
-        w.to_slice
+      def self.decode_inner(r : SliceReader) : SingularOrListExpression
+        val : Expression? = nil
+        opts : Array(Expression)? = nil
+        r.each_field do |fn, wt|
+          case fn
+          when 1 then val = Expression.decode_from(r.read_sub_reader)
+          when 2
+            o = opts ||= Array(Expression).new(4)
+            o << Expression.decode_from(r.read_sub_reader)
+          else
+            r.skip(wt)
+          end
+        end
+        new(val || raise(Error.new("SingularOrList missing value")), opts || EMPTY_EXPRS)
       end
 
       def self.from_proto_inner(bytes : Bytes) : SingularOrListExpression
-        val : Expression? = nil
-        opts = [] of Expression
-        r = ProtoReader.new(bytes)
-        r.each_field do |fn, wt|
-          case fn
-          when 1 then val = Expression.from_proto(r.read_bytes)
-          when 2 then opts << Expression.from_proto(r.read_bytes)
-          else        r.skip(wt)
-          end
-        end
-        new(val || raise(Error.new("SingularOrList missing value")), opts)
+        decode_inner(SliceReader.new(bytes))
       end
     end
 
@@ -1268,32 +1386,37 @@ module Querious
       def initialize(@value : Expression? = nil, @type : SubstraitType? = nil, @enum_val : String? = nil)
       end
 
-      def to_proto : Bytes
-        w = ProtoWriter.new
+      def encode_to(w : FastWriterRef) : Nil
         if ev = @enum_val
-          w.write_string_field_always(1, ev)
+          w.write_string_field(1, ev, emit_empty: true)
         elsif ty = @type
-          w.write_message_field(2, ty.to_proto)
+          w.write_message(2) { ty.encode_to(w) }
         elsif val = @value
-          w.write_message_field(3, val.to_proto)
+          w.write_message(3) { val.encode_to(w) }
         end
-        w.to_slice
       end
 
-      def self.from_proto(bytes : Bytes) : FunctionArgument
+      def to_proto : Bytes
+        Flight::Protobuf.encode_fast { |w| encode_to(w) }
+      end
+
+      def self.decode_from(r : SliceReader) : FunctionArgument
         val : Expression? = nil
         ty : SubstraitType? = nil
         ev : String? = nil
-        r = ProtoReader.new(bytes)
         r.each_field do |fn, wt|
           case fn
           when 1 then ev = r.read_string
-          when 2 then ty = SubstraitType.from_proto(r.read_bytes)
-          when 3 then val = Expression.from_proto(r.read_bytes)
+          when 2 then ty = SubstraitType.decode_from(r.read_sub_reader)
+          when 3 then val = Expression.decode_from(r.read_sub_reader)
           else        r.skip(wt)
           end
         end
         new(val, ty, ev)
+      end
+
+      def self.from_proto(bytes : Bytes) : FunctionArgument
+        decode_from(SliceReader.new(bytes))
       end
     end
 
@@ -1309,36 +1432,42 @@ module Querious
       )
       end
 
-      def to_proto : Bytes
-        inner = ProtoWriter.new
-        inner.write_uint32_field(1, @function_reference)
-        if ot = @output_type
-          inner.write_message_field(3, ot.to_proto)
+      def encode_to(w : FastWriterRef) : Nil
+        w.write_message(3) do
+          w.write_uint32_field(1, @function_reference)
+          if ot = @output_type
+            w.write_message(3) { ot.encode_to(w) }
+          end
+          @arguments.each { |arg| w.write_message(4) { arg.encode_to(w) } }
         end
-        @arguments.each { |arg| inner.write_message_field(4, arg.to_proto) }
-
-        w = ProtoWriter.new
-        w.write_message_field(3, inner.to_slice)
-        w.to_slice
       end
 
-      def self.from_proto_inner(bytes : Bytes) : ScalarFunctionExpression
+      def self.decode_inner(r : SliceReader) : ScalarFunctionExpression
         fn_ref = 0_u32
-        args = [] of FunctionArgument
-        legacy_args = [] of FunctionArgument
+        args : Array(FunctionArgument)? = nil
+        legacy_args : Array(FunctionArgument)? = nil
         out_type : SubstraitType? = nil
 
-        r = ProtoReader.new(bytes)
         r.each_field do |fn, wt|
           case fn
           when 1 then fn_ref = r.read_uint32
-          when 2 then legacy_args << FunctionArgument.new(value: Expression.from_proto(r.read_bytes))
-          when 3 then out_type = SubstraitType.from_proto(r.read_bytes)
-          when 4 then args << FunctionArgument.from_proto(r.read_bytes)
-          else        r.skip(wt)
+          when 2
+            la = legacy_args ||= Array(FunctionArgument).new(2)
+            la << FunctionArgument.new(value: Expression.decode_from(r.read_sub_reader))
+          when 3 then out_type = SubstraitType.decode_from(r.read_sub_reader)
+          when 4
+            a = args ||= Array(FunctionArgument).new(2)
+            a << FunctionArgument.decode_from(r.read_sub_reader)
+          else
+            r.skip(wt)
           end
         end
-        new(fn_ref, args.empty? ? legacy_args : args, out_type)
+        final_args = args || legacy_args || EMPTY_FUNC_ARGS
+        new(fn_ref, final_args, out_type)
+      end
+
+      def self.from_proto_inner(bytes : Bytes) : ScalarFunctionExpression
+        decode_inner(SliceReader.new(bytes))
       end
     end
 
@@ -1354,26 +1483,22 @@ module Querious
       )
       end
 
-      def to_proto : Bytes
-        inner = ProtoWriter.new
-        inner.write_message_field(1, @target_type.to_proto)
-        inner.write_message_field(2, @input.to_proto)
-        inner.write_int32_field(3, @failure_behavior.value)
-
-        w = ProtoWriter.new
-        w.write_message_field(11, inner.to_slice)
-        w.to_slice
+      def encode_to(w : FastWriterRef) : Nil
+        w.write_message(11) do
+          w.write_message(1) { @target_type.encode_to(w) }
+          w.write_message(2) { @input.encode_to(w) }
+          w.write_int32_field(3, @failure_behavior.value)
+        end
       end
 
-      def self.from_proto_inner(bytes : Bytes) : CastExpression
+      def self.decode_inner(r : SliceReader) : CastExpression
         ty : SubstraitType? = nil
         inp : Expression? = nil
         fb = FailureBehavior::Unspecified
-        r = ProtoReader.new(bytes)
         r.each_field do |fn, wt|
           case fn
-          when 1 then ty = SubstraitType.from_proto(r.read_bytes)
-          when 2 then inp = Expression.from_proto(r.read_bytes)
+          when 1 then ty = SubstraitType.decode_from(r.read_sub_reader)
+          when 2 then inp = Expression.decode_from(r.read_sub_reader)
           when 3 then fb = FailureBehavior.from_value?(r.read_int32) || FailureBehavior::Unspecified
           else        r.skip(wt)
           end
@@ -1384,6 +1509,10 @@ module Querious
           fb
         )
       end
+
+      def self.from_proto_inner(bytes : Bytes) : CastExpression
+        decode_inner(SliceReader.new(bytes))
+      end
     end
 
     struct IfClause
@@ -1393,21 +1522,22 @@ module Querious
       def initialize(@if_expr : Expression, @then_expr : Expression)
       end
 
-      def to_proto : Bytes
-        w = ProtoWriter.new
-        w.write_message_field(1, @if_expr.to_proto)
-        w.write_message_field(2, @then_expr.to_proto)
-        w.to_slice
+      def encode_to(w : FastWriterRef) : Nil
+        w.write_message(1) { @if_expr.encode_to(w) }
+        w.write_message(2) { @then_expr.encode_to(w) }
       end
 
-      def self.from_proto(bytes : Bytes) : IfClause
+      def to_proto : Bytes
+        Flight::Protobuf.encode_fast { |w| encode_to(w) }
+      end
+
+      def self.decode_from(r : SliceReader) : IfClause
         cond : Expression? = nil
         then_e : Expression? = nil
-        r = ProtoReader.new(bytes)
         r.each_field do |fn, wt|
           case fn
-          when 1 then cond = Expression.from_proto(r.read_bytes)
-          when 2 then then_e = Expression.from_proto(r.read_bytes)
+          when 1 then cond = Expression.decode_from(r.read_sub_reader)
+          when 2 then then_e = Expression.decode_from(r.read_sub_reader)
           else        r.skip(wt)
           end
         end
@@ -1415,6 +1545,10 @@ module Querious
           cond || raise(Error.new("IfClause missing condition")),
           then_e || raise(Error.new("IfClause missing then expression"))
         )
+      end
+
+      def self.from_proto(bytes : Bytes) : IfClause
+        decode_from(SliceReader.new(bytes))
       end
     end
 
@@ -1425,30 +1559,30 @@ module Querious
       def initialize(@ifs : Array(IfClause), @else_expr : Expression? = nil)
       end
 
-      def to_proto : Bytes
-        inner = ProtoWriter.new
-        @ifs.each { |ic| inner.write_message_field(1, ic.to_proto) }
-        if el = @else_expr
-          inner.write_message_field(2, el.to_proto)
+      def encode_to(w : FastWriterRef) : Nil
+        w.write_message(6) do
+          @ifs.each { |ic| w.write_message(1) { ic.encode_to(w) } }
+          if el = @else_expr
+            w.write_message(2) { el.encode_to(w) }
+          end
         end
-
-        w = ProtoWriter.new
-        w.write_message_field(6, inner.to_slice)
-        w.to_slice
       end
 
-      def self.from_proto_inner(bytes : Bytes) : IfThenExpression
-        ifs = [] of IfClause
+      def self.decode_inner(r : SliceReader) : IfThenExpression
+        ifs = Array(IfClause).new(2)
         else_e : Expression? = nil
-        r = ProtoReader.new(bytes)
         r.each_field do |fn, wt|
           case fn
-          when 1 then ifs << IfClause.from_proto(r.read_bytes)
-          when 2 then else_e = Expression.from_proto(r.read_bytes)
+          when 1 then ifs << IfClause.decode_from(r.read_sub_reader)
+          when 2 then else_e = Expression.decode_from(r.read_sub_reader)
           else        r.skip(wt)
           end
         end
         new(ifs, else_e)
+      end
+
+      def self.from_proto_inner(bytes : Bytes) : IfThenExpression
+        decode_inner(SliceReader.new(bytes))
       end
     end
 
@@ -1459,25 +1593,30 @@ module Querious
       def initialize(@expr : Expression, @direction : SortDirection = SortDirection::AscNullsLast)
       end
 
-      def to_proto : Bytes
-        w = ProtoWriter.new
-        w.write_message_field(1, @expr.to_proto)
+      def encode_to(w : FastWriterRef) : Nil
+        w.write_message(1) { @expr.encode_to(w) }
         w.write_int32_field(2, @direction.value, emit_default: true)
-        w.to_slice
       end
 
-      def self.from_proto(bytes : Bytes) : SortField
+      def to_proto : Bytes
+        Flight::Protobuf.encode_fast { |w| encode_to(w) }
+      end
+
+      def self.decode_from(r : SliceReader) : SortField
         ex : Expression? = nil
         dir = SortDirection::AscNullsLast
-        r = ProtoReader.new(bytes)
         r.each_field do |fn, wt|
           case fn
-          when 1 then ex = Expression.from_proto(r.read_bytes)
+          when 1 then ex = Expression.decode_from(r.read_sub_reader)
           when 2 then dir = SortDirection.from_value?(r.read_int32) || SortDirection::AscNullsLast
           else        r.skip(wt)
           end
         end
         new(ex || raise(Error.new("SortField missing expr")), dir)
+      end
+
+      def self.from_proto(bytes : Bytes) : SortField
+        decode_from(SliceReader.new(bytes))
       end
     end
 
@@ -1491,50 +1630,84 @@ module Querious
 
       def initialize(
         @function_reference : UInt32,
-        @arguments : Array(FunctionArgument) = [] of FunctionArgument,
-        @sorts : Array(SortField) = [] of SortField,
+        @arguments : Array(FunctionArgument) = EMPTY_FUNC_ARGS,
+        @sorts : Array(SortField) = EMPTY_SORT_FIELDS,
         @phase : AggregationPhase = AggregationPhase::InitialToResult,
         @output_type : SubstraitType? = nil,
         @invocation : AggregationInvocation = AggregationInvocation::All,
       )
       end
 
-      def to_proto : Bytes
-        w = ProtoWriter.new
+      def encode_to(w : FastWriterRef) : Nil
         w.write_uint32_field(1, @function_reference)
-        @sorts.each { |s| w.write_message_field(3, s.to_proto) }
+        @sorts.each { |s| w.write_message(3) { s.encode_to(w) } }
         w.write_int32_field(4, @phase.value)
         if ot = @output_type
-          w.write_message_field(5, ot.to_proto)
+          w.write_message(5) { ot.encode_to(w) }
         end
         w.write_int32_field(6, @invocation.value)
-        @arguments.each { |a| w.write_message_field(7, a.to_proto) }
-        w.to_slice
+        @arguments.each { |a| w.write_message(7) { a.encode_to(w) } }
       end
 
-      def self.from_proto(bytes : Bytes) : AggregateFunction
+      def to_proto : Bytes
+        Flight::Protobuf.encode_fast { |w| encode_to(w) }
+      end
+
+      def self.decode_from(r : SliceReader) : AggregateFunction
         fn_ref = 0_u32
-        args = [] of FunctionArgument
-        legacy_args = [] of FunctionArgument
-        sorts = [] of SortField
+        first_arg : FunctionArgument? = nil
+        args : Array(FunctionArgument)? = nil
+        legacy_args : Array(FunctionArgument)? = nil
+        sorts : Array(SortField)? = nil
         phase = AggregationPhase::InitialToResult
         out_type : SubstraitType? = nil
         invocation = AggregationInvocation::All
 
-        r = ProtoReader.new(bytes)
         r.each_field do |fn, wt|
           case fn
           when 1 then fn_ref = r.read_uint32
-          when 2 then legacy_args << FunctionArgument.new(value: Expression.from_proto(r.read_bytes))
-          when 3 then sorts << SortField.from_proto(r.read_bytes)
+          when 2
+            la = legacy_args ||= Array(FunctionArgument).new(2)
+            la << FunctionArgument.new(value: Expression.decode_from(r.read_sub_reader))
+          when 3
+            s = sorts ||= Array(SortField).new(2)
+            s << SortField.decode_from(r.read_sub_reader)
           when 4 then phase = AggregationPhase.from_value?(r.read_int32) || AggregationPhase::Unspecified
-          when 5 then out_type = SubstraitType.from_proto(r.read_bytes)
+          when 5 then out_type = SubstraitType.decode_from(r.read_sub_reader)
           when 6 then invocation = AggregationInvocation.from_value?(r.read_int32) || AggregationInvocation::Unspecified
-          when 7 then args << FunctionArgument.from_proto(r.read_bytes)
-          else        r.skip(wt)
+          when 7
+            arg = FunctionArgument.decode_from(r.read_sub_reader)
+            if a = args
+              a << arg
+            elsif fa = first_arg
+              a = Array(FunctionArgument).new(2)
+              a << fa
+              a << arg
+              args = a
+            else
+              first_arg = arg
+            end
+          else
+            r.skip(wt)
           end
         end
-        new(fn_ref, args.empty? ? legacy_args : args, sorts, phase, out_type, invocation)
+        final_args = if a = args
+                       a
+                     elsif fa = first_arg
+                       if fa.type.nil? && fa.enum_val.nil? && (v = fa.value).is_a?(FieldReferenceExpression) &&
+                          v.outer_reference_steps.nil? && v.field_index >= 0 && v.field_index < 64
+                         FieldReferenceExpression::SINGLE_FIELD_ARG_ARRAYS.to_unsafe[v.field_index]
+                       else
+                         [fa]
+                       end
+                     else
+                       legacy_args || EMPTY_FUNC_ARGS
+                     end
+        new(fn_ref, final_args, sorts || EMPTY_SORT_FIELDS, phase, out_type, invocation)
+      end
+
+      def self.from_proto(bytes : Bytes) : AggregateFunction
+        decode_from(SliceReader.new(bytes))
       end
     end
 
@@ -1555,21 +1728,22 @@ module Querious
         new(mapping)
       end
 
-      def to_proto : Bytes
-        w = ProtoWriter.new
+      def encode_to(w : FastWriterRef) : Nil
         if mapping = @emit_output_mapping
-          em = ProtoWriter.new
-          em.write_packed_int32_field(1, mapping)
-          w.write_message_field(2, em.to_slice)
+          w.write_message(2) do
+            w.write_packed_int32_field(1, mapping)
+          end
         else
-          w.write_message_field(1, Bytes.empty)
+          w.write_empty_message_field(1)
         end
-        w.to_slice
       end
 
-      def self.from_proto(bytes : Bytes) : RelCommon
+      def to_proto : Bytes
+        Flight::Protobuf.encode_fast { |w| encode_to(w) }
+      end
+
+      def self.decode_from(r : SliceReader) : RelCommon
         mapping : Array(Int32)? = nil
-        r = ProtoReader.new(bytes)
         r.each_field do |fn, wt|
           case fn
           when 1
@@ -1577,7 +1751,7 @@ module Querious
             mapping = nil
           when 2
             arr = [] of Int32
-            er = ProtoReader.new(r.read_bytes)
+            er = r.read_sub_reader
             er.each_field do |efn, ewt|
               efn == 1 ? er.read_packed_int32(ewt, arr) : er.skip(ewt)
             end
@@ -1587,6 +1761,10 @@ module Querious
           end
         end
         new(mapping)
+      end
+
+      def self.from_proto(bytes : Bytes) : RelCommon
+        decode_from(SliceReader.new(bytes))
       end
     end
 
@@ -1605,30 +1783,82 @@ module Querious
       getter expression_references : Array(Int32)
 
       def initialize(
-        @grouping_expressions : Array(Expression) = [] of Expression,
-        @expression_references : Array(Int32) = [] of Int32,
+        @grouping_expressions : Array(Expression) = EMPTY_EXPRS,
+        @expression_references : Array(Int32) = EMPTY_INT32S,
       )
       end
 
-      def to_proto : Bytes
-        w = ProtoWriter.new
-        @grouping_expressions.each { |e| w.write_message_field(1, e.to_proto) }
+      def encode_to(w : FastWriterRef) : Nil
+        @grouping_expressions.each { |e| w.write_message(1) { e.encode_to(w) } }
         w.write_packed_int32_field(2, @expression_references) unless @expression_references.empty?
-        w.to_slice
+      end
+
+      def to_proto : Bytes
+        Flight::Protobuf.encode_fast { |w| encode_to(w) }
+      end
+
+      def self.decode_from(r : SliceReader) : AggregateGrouping
+        exprs : Array(Expression)? = nil
+        refs : Array(Int32)? = nil
+        has_single_ref = false
+        single_ref = 0
+        r.each_field do |fn, wt|
+          case fn
+          when 1
+            es = exprs ||= Array(Expression).new(2)
+            es << Expression.decode_from(r.read_sub_reader)
+          when 2
+            if refs.nil? && !has_single_ref
+              if wt == Flight::Protobuf::WIRE_VARINT
+                single_ref = r.read_int32
+                has_single_ref = true
+              elsif wt == Flight::Protobuf::WIRE_LEN
+                sub = r.read_sub_reader
+                if sub.remaining?
+                  v0 = sub.read_int32
+                  if !sub.remaining?
+                    single_ref = v0
+                    has_single_ref = true
+                  else
+                    rf = Array(Int32).new(4)
+                    rf << v0
+                    while sub.remaining?
+                      rf << sub.read_int32
+                    end
+                    refs = rf
+                  end
+                end
+              else
+                r.skip(wt)
+              end
+            else
+              rf = refs ||= begin
+                a = Array(Int32).new(4)
+                a << single_ref if has_single_ref
+                a
+              end
+              r.read_packed_int32(wt, rf)
+            end
+          else
+            r.skip(wt)
+          end
+        end
+        final_refs = if rf = refs
+                       rf
+                     elsif has_single_ref
+                       if single_ref >= 0 && single_ref < 16
+                         SINGLE_INT32_ARRAYS.to_unsafe[single_ref]
+                       else
+                         [single_ref]
+                       end
+                     else
+                       EMPTY_INT32S
+                     end
+        new(exprs || EMPTY_EXPRS, final_refs)
       end
 
       def self.from_proto(bytes : Bytes) : AggregateGrouping
-        exprs = [] of Expression
-        refs = [] of Int32
-        r = ProtoReader.new(bytes)
-        r.each_field do |fn, wt|
-          case fn
-          when 1 then exprs << Expression.from_proto(r.read_bytes)
-          when 2 then r.read_packed_int32(wt, refs)
-          else        r.skip(wt)
-          end
-        end
-        new(exprs, refs)
+        decode_from(SliceReader.new(bytes))
       end
     end
 
@@ -1639,27 +1869,32 @@ module Querious
       def initialize(@measure : AggregateFunction, @filter : Expression? = nil)
       end
 
-      def to_proto : Bytes
-        w = ProtoWriter.new
-        w.write_message_field(1, @measure.to_proto)
+      def encode_to(w : FastWriterRef) : Nil
+        w.write_message(1) { @measure.encode_to(w) }
         if f = @filter
-          w.write_message_field(2, f.to_proto)
+          w.write_message(2) { f.encode_to(w) }
         end
-        w.to_slice
       end
 
-      def self.from_proto(bytes : Bytes) : AggregateMeasure
+      def to_proto : Bytes
+        Flight::Protobuf.encode_fast { |w| encode_to(w) }
+      end
+
+      def self.decode_from(r : SliceReader) : AggregateMeasure
         meas : AggregateFunction? = nil
         filt : Expression? = nil
-        r = ProtoReader.new(bytes)
         r.each_field do |fn, wt|
           case fn
-          when 1 then meas = AggregateFunction.from_proto(r.read_bytes)
-          when 2 then filt = Expression.from_proto(r.read_bytes)
+          when 1 then meas = AggregateFunction.decode_from(r.read_sub_reader)
+          when 2 then filt = Expression.decode_from(r.read_sub_reader)
           else        r.skip(wt)
           end
         end
         new(meas || raise(Error.new("AggregateRel.Measure missing measure")), filt)
+      end
+
+      def self.from_proto(bytes : Bytes) : AggregateMeasure
+        decode_from(SliceReader.new(bytes))
       end
     end
 
@@ -1696,37 +1931,34 @@ module Querious
       def initialize(@kind : WindowBoundKind, @offset : Int64 = 0_i64)
       end
 
-      def to_proto : Bytes
-        w = ProtoWriter.new
+      def encode_to(w : FastWriterRef) : Nil
         case @kind
         when .preceding?
-          sub = ProtoWriter.new
-          sub.write_int64_field(1, @offset, emit_default: true)
-          w.write_message_field(1, sub.to_slice)
+          w.write_message(1) { w.write_int64_field(1, @offset, emit_default: true) }
         when .following?
-          sub = ProtoWriter.new
-          sub.write_int64_field(1, @offset, emit_default: true)
-          w.write_message_field(2, sub.to_slice)
+          w.write_message(2) { w.write_int64_field(1, @offset, emit_default: true) }
         when .current_row?
-          w.write_message_field(3, Bytes.empty)
+          w.write_empty_message_field(3)
         when .unbounded?
-          w.write_message_field(4, Bytes.empty)
+          w.write_empty_message_field(4)
         end
-        w.to_slice
       end
 
-      def self.from_proto(bytes : Bytes) : WindowBound
-        r = ProtoReader.new(bytes)
+      def to_proto : Bytes
+        Flight::Protobuf.encode_fast { |w| encode_to(w) }
+      end
+
+      def self.decode_from(r : SliceReader) : WindowBound
         r.each_field do |fn, wt|
           case fn
           when 1
             off = 0_i64
-            sr = ProtoReader.new(r.read_bytes)
+            sr = r.read_sub_reader
             sr.each_field { |sfn, swt| sfn == 1 ? (off = sr.read_int64) : sr.skip(swt) }
             return new(WindowBoundKind::Preceding, off)
           when 2
             off = 0_i64
-            sr = ProtoReader.new(r.read_bytes)
+            sr = r.read_sub_reader
             sr.each_field { |sfn, swt| sfn == 1 ? (off = sr.read_int64) : sr.skip(swt) }
             return new(WindowBoundKind::Following, off)
           when 3
@@ -1740,6 +1972,10 @@ module Querious
           end
         end
         new(WindowBoundKind::Unbounded)
+      end
+
+      def self.from_proto(bytes : Bytes) : WindowBound
+        decode_from(SliceReader.new(bytes))
       end
     end
 
@@ -1756,9 +1992,9 @@ module Querious
 
       def initialize(
         @function_reference : UInt32,
-        @arguments : Array(FunctionArgument) = [] of FunctionArgument,
-        @partitions : Array(Expression) = [] of Expression,
-        @sorts : Array(SortField) = [] of SortField,
+        @arguments : Array(FunctionArgument) = EMPTY_FUNC_ARGS,
+        @partitions : Array(Expression) = EMPTY_EXPRS,
+        @sorts : Array(SortField) = EMPTY_SORT_FIELDS,
         @upper_bound : WindowBound? = nil,
         @lower_bound : WindowBound? = nil,
         @phase : AggregationPhase = AggregationPhase::InitialToResult,
@@ -1767,57 +2003,65 @@ module Querious
       )
       end
 
-      def to_proto : Bytes
-        inner = ProtoWriter.new
-        inner.write_uint32_field(1, @function_reference)
-        @partitions.each { |p| inner.write_message_field(3, p.to_proto) }
-        @sorts.each { |s| inner.write_message_field(4, s.to_proto) }
-        if ub = @upper_bound
-          inner.write_message_field(5, ub.to_proto)
+      def encode_to(w : FastWriterRef) : Nil
+        w.write_message(5) do
+          w.write_uint32_field(1, @function_reference)
+          @partitions.each { |p| w.write_message(3) { p.encode_to(w) } }
+          @sorts.each { |s| w.write_message(4) { s.encode_to(w) } }
+          if ub = @upper_bound
+            w.write_message(5) { ub.encode_to(w) }
+          end
+          if lb = @lower_bound
+            w.write_message(6) { lb.encode_to(w) }
+          end
+          w.write_int32_field(7, @phase.value)
+          if ot = @output_type
+            w.write_message(8) { ot.encode_to(w) }
+          end
+          @arguments.each { |a| w.write_message(9) { a.encode_to(w) } }
+          w.write_int32_field(10, @bounds_type.value)
         end
-        if lb = @lower_bound
-          inner.write_message_field(6, lb.to_proto)
-        end
-        inner.write_int32_field(7, @phase.value)
-        if ot = @output_type
-          inner.write_message_field(8, ot.to_proto)
-        end
-        @arguments.each { |a| inner.write_message_field(9, a.to_proto) }
-        inner.write_int32_field(10, @bounds_type.value)
-
-        w = ProtoWriter.new
-        w.write_message_field(5, inner.to_slice)
-        w.to_slice
       end
 
-      def self.from_proto_inner(bytes : Bytes) : WindowFunctionExpression
+      def self.decode_inner(r : SliceReader) : WindowFunctionExpression
         fn_ref = 0_u32
-        args = [] of FunctionArgument
-        parts = [] of Expression
-        sorts = [] of SortField
+        args : Array(FunctionArgument)? = nil
+        parts : Array(Expression)? = nil
+        sorts : Array(SortField)? = nil
         ub : WindowBound? = nil
         lb : WindowBound? = nil
         phase = AggregationPhase::Unspecified
         out_type : SubstraitType? = nil
         btype = WindowBoundsType::Unspecified
 
-        r = ProtoReader.new(bytes)
         r.each_field do |fn, wt|
           case fn
-          when  1 then fn_ref = r.read_uint32
-          when  2 then args << FunctionArgument.new(value: Expression.from_proto(r.read_bytes))
-          when  3 then parts << Expression.from_proto(r.read_bytes)
-          when  4 then sorts << SortField.from_proto(r.read_bytes)
-          when  5 then ub = WindowBound.from_proto(r.read_bytes)
-          when  6 then lb = WindowBound.from_proto(r.read_bytes)
-          when  7 then phase = AggregationPhase.from_value?(r.read_int32) || AggregationPhase::Unspecified
-          when  8 then out_type = SubstraitType.from_proto(r.read_bytes)
-          when  9 then args << FunctionArgument.from_proto(r.read_bytes)
+          when 1 then fn_ref = r.read_uint32
+          when 2
+            a = args ||= Array(FunctionArgument).new(2)
+            a << FunctionArgument.new(value: Expression.decode_from(r.read_sub_reader))
+          when 3
+            p = parts ||= Array(Expression).new(2)
+            p << Expression.decode_from(r.read_sub_reader)
+          when 4
+            s = sorts ||= Array(SortField).new(2)
+            s << SortField.decode_from(r.read_sub_reader)
+          when 5 then ub = WindowBound.decode_from(r.read_sub_reader)
+          when 6 then lb = WindowBound.decode_from(r.read_sub_reader)
+          when 7 then phase = AggregationPhase.from_value?(r.read_int32) || AggregationPhase::Unspecified
+          when 8 then out_type = SubstraitType.decode_from(r.read_sub_reader)
+          when 9
+            a = args ||= Array(FunctionArgument).new(2)
+            a << FunctionArgument.decode_from(r.read_sub_reader)
           when 10 then btype = WindowBoundsType.from_value?(r.read_int32) || WindowBoundsType::Unspecified
           else         r.skip(wt)
           end
         end
-        new(fn_ref, args, parts, sorts, ub, lb, phase, out_type, btype)
+        new(fn_ref, args || EMPTY_FUNC_ARGS, parts || EMPTY_EXPRS, sorts || EMPTY_SORT_FIELDS, ub, lb, phase, out_type, btype)
+      end
+
+      def self.from_proto_inner(bytes : Bytes) : WindowFunctionExpression
+        decode_inner(SliceReader.new(bytes))
       end
     end
 
@@ -1827,25 +2071,32 @@ module Querious
       def initialize(@common : RelCommon = RelCommon.direct)
       end
 
-      abstract def to_proto : Bytes
+      abstract def encode_to(w : FastWriterRef) : Nil
 
-      def self.from_proto(bytes : Bytes) : Rel
-        r = ProtoReader.new(bytes)
+      def to_proto : Bytes
+        Flight::Protobuf.encode_fast { |w| encode_to(w) }
+      end
+
+      def self.decode_from(r : SliceReader) : Rel
         r.each_field do |fn, wt|
           case fn
-          when  1 then return ReadRel.from_proto_inner(r.read_bytes)
-          when  2 then return FilterRel.from_proto_inner(r.read_bytes)
-          when  3 then return FetchRel.from_proto_inner(r.read_bytes)
-          when  4 then return AggregateRel.from_proto_inner(r.read_bytes)
-          when  5 then return SortRel.from_proto_inner(r.read_bytes)
-          when  6 then return JoinRel.from_proto_inner(r.read_bytes)
-          when  7 then return ProjectRel.from_proto_inner(r.read_bytes)
-          when  8 then return SetRel.from_proto_inner(r.read_bytes)
-          when 12 then return CrossRel.from_proto_inner(r.read_bytes)
+          when  1 then return ReadRel.decode_inner(r.read_sub_reader)
+          when  2 then return FilterRel.decode_inner(r.read_sub_reader)
+          when  3 then return FetchRel.decode_inner(r.read_sub_reader)
+          when  4 then return AggregateRel.decode_inner(r.read_sub_reader)
+          when  5 then return SortRel.decode_inner(r.read_sub_reader)
+          when  6 then return JoinRel.decode_inner(r.read_sub_reader)
+          when  7 then return ProjectRel.decode_inner(r.read_sub_reader)
+          when  8 then return SetRel.decode_inner(r.read_sub_reader)
+          when 12 then return CrossRel.decode_inner(r.read_sub_reader)
           else         r.skip(wt)
           end
         end
         raise UnsupportedError.new("Unsupported or empty substrait.Rel variant")
+      end
+
+      def self.from_proto(bytes : Bytes) : Rel
+        decode_from(SliceReader.new(bytes))
       end
     end
 
@@ -1857,32 +2108,32 @@ module Querious
         super(common)
       end
 
-      def to_proto : Bytes
-        inner = ProtoWriter.new
-        inner.write_message_field(1, @common.to_proto)
-        @inputs.each { |inp| inner.write_message_field(2, inp.to_proto) }
-        inner.write_int32_field(3, @op.value)
-
-        w = ProtoWriter.new
-        w.write_message_field(8, inner.to_slice)
-        w.to_slice
+      def encode_to(w : FastWriterRef) : Nil
+        w.write_message(8) do
+          w.write_message(1) { @common.encode_to(w) }
+          @inputs.each { |inp| w.write_message(2) { inp.encode_to(w) } }
+          w.write_int32_field(3, @op.value)
+        end
       end
 
-      def self.from_proto_inner(bytes : Bytes) : SetRel
+      def self.decode_inner(r : SliceReader) : SetRel
         common = RelCommon.direct
-        inputs = [] of Rel
+        inputs = Array(Rel).new(2)
         op = SubstraitSetOp::Unspecified
 
-        r = ProtoReader.new(bytes)
         r.each_field do |fn, wt|
           case fn
-          when 1 then common = RelCommon.from_proto(r.read_bytes)
-          when 2 then inputs << Rel.from_proto(r.read_bytes)
+          when 1 then common = RelCommon.decode_from(r.read_sub_reader)
+          when 2 then inputs << Rel.decode_from(r.read_sub_reader)
           when 3 then op = SubstraitSetOp.from_value?(r.read_int32) || SubstraitSetOp::Unspecified
           else        r.skip(wt)
           end
         end
         new(inputs, op, common)
+      end
+
+      def self.from_proto_inner(bytes : Bytes) : SetRel
+        decode_inner(SliceReader.new(bytes))
       end
     end
 
@@ -1894,28 +2145,24 @@ module Querious
         super(common)
       end
 
-      def to_proto : Bytes
-        inner = ProtoWriter.new
-        inner.write_message_field(1, @common.to_proto)
-        inner.write_message_field(2, @left.to_proto)
-        inner.write_message_field(3, @right.to_proto)
-
-        w = ProtoWriter.new
-        w.write_message_field(12, inner.to_slice)
-        w.to_slice
+      def encode_to(w : FastWriterRef) : Nil
+        w.write_message(12) do
+          w.write_message(1) { @common.encode_to(w) }
+          w.write_message(2) { @left.encode_to(w) }
+          w.write_message(3) { @right.encode_to(w) }
+        end
       end
 
-      def self.from_proto_inner(bytes : Bytes) : CrossRel
+      def self.decode_inner(r : SliceReader) : CrossRel
         common = RelCommon.direct
         left : Rel? = nil
         right : Rel? = nil
 
-        r = ProtoReader.new(bytes)
         r.each_field do |fn, wt|
           case fn
-          when 1 then common = RelCommon.from_proto(r.read_bytes)
-          when 2 then left = Rel.from_proto(r.read_bytes)
-          when 3 then right = Rel.from_proto(r.read_bytes)
+          when 1 then common = RelCommon.decode_from(r.read_sub_reader)
+          when 2 then left = Rel.decode_from(r.read_sub_reader)
+          when 3 then right = Rel.decode_from(r.read_sub_reader)
           else        r.skip(wt)
           end
         end
@@ -1924,6 +2171,10 @@ module Querious
           right || raise(Error.new("CrossRel missing right")),
           common
         )
+      end
+
+      def self.from_proto_inner(bytes : Bytes) : CrossRel
+        decode_inner(SliceReader.new(bytes))
       end
     end
 
@@ -1949,37 +2200,34 @@ module Querious
         super(common)
       end
 
-      def to_proto : Bytes
-        inner = ProtoWriter.new
-        inner.write_message_field(1, @common.to_proto)
-        inner.write_message_field(2, @base_schema.to_proto)
-        if f = @filter
-          inner.write_message_field(3, f.to_proto)
+      def encode_to(w : FastWriterRef) : Nil
+        w.write_message(1) do
+          w.write_message(1) { @common.encode_to(w) }
+          w.write_message(2) { @base_schema.encode_to(w) }
+          if f = @filter
+            w.write_message(3) { f.encode_to(w) }
+          end
+          if p = @projection
+            w.write_message(4) { p.encode_to(w) }
+          end
+          if @virtual_table
+            w.write_message(5) do
+              @virtual_row_count.times { w.write_empty_message_field(1) }
+            end
+          elsif nt = @named_table
+            w.write_message(7) do
+              nt.each { |part| w.write_string_field(1, part, emit_empty: true) }
+            end
+          end
+          if bf = @best_effort_filter
+            w.write_message(11) { bf.encode_to(w) }
+          end
         end
-        if p = @projection
-          inner.write_message_field(4, p.to_proto)
-        end
-        if @virtual_table
-          vt_w = ProtoWriter.new
-          @virtual_row_count.times { vt_w.write_message_field(1, Bytes.empty) }
-          inner.write_message_field(5, vt_w.to_slice)
-        elsif nt = @named_table
-          nt_w = ProtoWriter.new
-          nt.each { |part| nt_w.write_string_field_always(1, part) }
-          inner.write_message_field(7, nt_w.to_slice)
-        end
-        if bf = @best_effort_filter
-          inner.write_message_field(11, bf.to_proto)
-        end
-
-        w = ProtoWriter.new
-        w.write_message_field(1, inner.to_slice)
-        w.to_slice
       end
 
-      def self.from_proto_inner(bytes : Bytes) : ReadRel
+      def self.decode_inner(r : SliceReader) : ReadRel
         common = RelCommon.direct
-        base = NamedStruct.new
+        base : NamedStruct? = nil
         filt : Expression? = nil
         best_filt : Expression? = nil
         proj : MaskExpression? = nil
@@ -1987,34 +2235,36 @@ module Querious
         virtual = false
         vrows = 0
 
-        r = ProtoReader.new(bytes)
         r.each_field do |fn, wt|
           case fn
-          when 1 then common = RelCommon.from_proto(r.read_bytes)
-          when 2 then base = NamedStruct.from_proto(r.read_bytes)
-          when 3 then filt = Expression.from_proto(r.read_bytes)
-          when 4 then proj = MaskExpression.from_proto(r.read_bytes)
+          when 1 then common = RelCommon.decode_from(r.read_sub_reader)
+          when 2 then base = NamedStruct.decode_from(r.read_sub_reader)
+          when 3 then filt = Expression.decode_from(r.read_sub_reader)
+          when 4 then proj = MaskExpression.decode_from(r.read_sub_reader)
           when 5
-            vt_bytes = r.read_bytes
             virtual = true
-            vr = ProtoReader.new(vt_bytes)
+            vr = r.read_sub_reader
             vr.each_field do |vfn, vwt|
               vrows += 1 if vfn == 1 || vfn == 2
               vr.skip(vwt)
             end
           when 7
-            parts = [] of String
-            nr = ProtoReader.new(r.read_bytes)
+            parts = Array(String).new(1)
+            nr = r.read_sub_reader
             nr.each_field do |nfn, nwt|
               nfn == 1 ? (parts << nr.read_string) : nr.skip(nwt)
             end
             named = parts
-          when 11 then best_filt = Expression.from_proto(r.read_bytes)
+          when 11 then best_filt = Expression.decode_from(r.read_sub_reader)
           else
             r.skip(wt)
           end
         end
-        new(base, named, filt, proj, virtual, common, best_filt, vrows)
+        new(base || NamedStruct.new, named, filt, proj, virtual, common, best_filt, vrows)
+      end
+
+      def self.from_proto_inner(bytes : Bytes) : ReadRel
+        decode_inner(SliceReader.new(bytes))
       end
     end
 
@@ -2026,27 +2276,23 @@ module Querious
         super(common)
       end
 
-      def to_proto : Bytes
-        inner = ProtoWriter.new
-        inner.write_message_field(1, @common.to_proto)
-        inner.write_message_field(2, @input.to_proto)
-        inner.write_message_field(3, @condition.to_proto)
-
-        w = ProtoWriter.new
-        w.write_message_field(2, inner.to_slice)
-        w.to_slice
+      def encode_to(w : FastWriterRef) : Nil
+        w.write_message(2) do
+          w.write_message(1) { @common.encode_to(w) }
+          w.write_message(2) { @input.encode_to(w) }
+          w.write_message(3) { @condition.encode_to(w) }
+        end
       end
 
-      def self.from_proto_inner(bytes : Bytes) : FilterRel
+      def self.decode_inner(r : SliceReader) : FilterRel
         common = RelCommon.direct
         inp : Rel? = nil
         cond : Expression? = nil
-        r = ProtoReader.new(bytes)
         r.each_field do |fn, wt|
           case fn
-          when 1 then common = RelCommon.from_proto(r.read_bytes)
-          when 2 then inp = Rel.from_proto(r.read_bytes)
-          when 3 then cond = Expression.from_proto(r.read_bytes)
+          when 1 then common = RelCommon.decode_from(r.read_sub_reader)
+          when 2 then inp = Rel.decode_from(r.read_sub_reader)
+          when 3 then cond = Expression.decode_from(r.read_sub_reader)
           else        r.skip(wt)
           end
         end
@@ -2055,6 +2301,10 @@ module Querious
           cond || raise(Error.new("FilterRel missing condition")),
           common
         )
+      end
+
+      def self.from_proto_inner(bytes : Bytes) : FilterRel
+        decode_inner(SliceReader.new(bytes))
       end
     end
 
@@ -2067,43 +2317,43 @@ module Querious
         super(common)
       end
 
-      def to_proto : Bytes
-        inner = ProtoWriter.new
-        inner.write_message_field(1, @common.to_proto)
-        inner.write_message_field(2, @input.to_proto)
-        if @offset != 0_i64
-          inner.write_message_field(5, LiteralExpression.new(LiteralKind::I64, @offset).to_proto)
+      def encode_to(w : FastWriterRef) : Nil
+        w.write_message(3) do
+          w.write_message(1) { @common.encode_to(w) }
+          w.write_message(2) { @input.encode_to(w) }
+          if @offset != 0_i64
+            w.write_message(5) do
+              w.write_message(1) { w.write_int64_field(7, @offset, emit_default: true) }
+            end
+          end
+          if @count >= 0_i64
+            w.write_message(6) do
+              w.write_message(1) { w.write_int64_field(7, @count, emit_default: true) }
+            end
+          end
         end
-        if @count >= 0_i64
-          inner.write_message_field(6, LiteralExpression.new(LiteralKind::I64, @count).to_proto)
-        end
-
-        w = ProtoWriter.new
-        w.write_message_field(3, inner.to_slice)
-        w.to_slice
       end
 
-      def self.from_proto_inner(bytes : Bytes) : FetchRel
+      def self.decode_inner(r : SliceReader) : FetchRel
         common = RelCommon.direct
         inp : Rel? = nil
         offset = 0_i64
         count = 0_i64
         has_legacy_count = false
         has_count_expr = false
-        r = ProtoReader.new(bytes)
         r.each_field do |fn, wt|
           case fn
-          when 1 then common = RelCommon.from_proto(r.read_bytes)
-          when 2 then inp = Rel.from_proto(r.read_bytes)
+          when 1 then common = RelCommon.decode_from(r.read_sub_reader)
+          when 2 then inp = Rel.decode_from(r.read_sub_reader)
           when 3 then offset = r.read_int64
           when 4
             count = r.read_int64
             has_legacy_count = true
           when 5
-            offset = extract_int64_expr(Expression.from_proto(r.read_bytes), default_on_null: 0_i64)
+            offset = extract_int64_expr(Expression.decode_from(r.read_sub_reader), default_on_null: 0_i64)
           when 6
             has_count_expr = true
-            count = extract_int64_expr(Expression.from_proto(r.read_bytes), default_on_null: -1_i64)
+            count = extract_int64_expr(Expression.decode_from(r.read_sub_reader), default_on_null: -1_i64)
           else
             r.skip(wt)
           end
@@ -2112,6 +2362,10 @@ module Querious
           count = -1_i64
         end
         new(inp || raise(Error.new("FetchRel missing input")), offset, count, common)
+      end
+
+      def self.from_proto_inner(bytes : Bytes) : FetchRel
+        decode_inner(SliceReader.new(bytes))
       end
 
       private def self.extract_int64_expr(expr : Expression, default_on_null : Int64) : Int64
@@ -2137,46 +2391,104 @@ module Querious
 
       def initialize(
         @input : Rel,
-        @groupings : Array(AggregateGrouping) = [] of AggregateGrouping,
-        @measures : Array(AggregateMeasure) = [] of AggregateMeasure,
-        @grouping_expressions : Array(Expression) = [] of Expression,
+        @groupings : Array(AggregateGrouping) = EMPTY_GROUPINGS,
+        @measures : Array(AggregateMeasure) = EMPTY_MEASURES,
+        @grouping_expressions : Array(Expression) = EMPTY_EXPRS,
         common : RelCommon = RelCommon.direct,
       )
         super(common)
       end
 
-      def to_proto : Bytes
-        inner = ProtoWriter.new
-        inner.write_message_field(1, @common.to_proto)
-        inner.write_message_field(2, @input.to_proto)
-        @groupings.each { |g| inner.write_message_field(3, g.to_proto) }
-        @measures.each { |m| inner.write_message_field(4, m.to_proto) }
-        @grouping_expressions.each { |ge| inner.write_message_field(5, ge.to_proto) }
+      def encode_to(w : FastWriterRef) : Nil
+        w.write_message(4, 2) do
+          w.write_message(1) { @common.encode_to(w) }
+          w.write_message(2, 2) { @input.encode_to(w) }
+          @groupings.each { |g| w.write_message(3) { g.encode_to(w) } }
+          @measures.each { |m| w.write_message(4) { m.encode_to(w) } }
+          @grouping_expressions.each { |ge| w.write_message(5) { ge.encode_to(w) } }
+        end
+      end
 
-        w = ProtoWriter.new
-        w.write_message_field(4, inner.to_slice)
-        w.to_slice
+      SINGLE_GROUPING_REF0 = [AggregateGrouping.new(EMPTY_EXPRS, SINGLE_INT32_ARRAYS[0])]
+
+      def self.decode_inner(r : SliceReader) : AggregateRel
+        common = RelCommon.direct
+        inp : Rel? = nil
+        first_g : AggregateGrouping? = nil
+        groupings : Array(AggregateGrouping)? = nil
+        measures : Array(AggregateMeasure)? = nil
+        first_ge : Expression? = nil
+        grouping_exprs : Array(Expression)? = nil
+
+        r.each_field do |fn, wt|
+          case fn
+          when 1 then common = RelCommon.decode_from(r.read_sub_reader)
+          when 2 then inp = Rel.decode_from(r.read_sub_reader)
+          when 3
+            g_val = AggregateGrouping.decode_from(r.read_sub_reader)
+            if gs = groupings
+              gs << g_val
+            elsif fg = first_g
+              gs = Array(AggregateGrouping).new(2)
+              gs << fg
+              gs << g_val
+              groupings = gs
+            else
+              first_g = g_val
+            end
+          when 4
+            m = measures ||= Array(AggregateMeasure).new(2)
+            m << AggregateMeasure.decode_from(r.read_sub_reader)
+          when 5
+            ge_val = Expression.decode_from(r.read_sub_reader)
+            if ges = grouping_exprs
+              ges << ge_val
+            elsif fge = first_ge
+              ges = Array(Expression).new(2)
+              ges << fge
+              ges << ge_val
+              grouping_exprs = ges
+            else
+              first_ge = ge_val
+            end
+          else
+            r.skip(wt)
+          end
+        end
+        final_groupings = if gs = groupings
+                            gs
+                          elsif fg = first_g
+                            if fg.grouping_expressions.empty? && fg.expression_references.same?(SINGLE_INT32_ARRAYS[0])
+                              SINGLE_GROUPING_REF0
+                            else
+                              [fg]
+                            end
+                          else
+                            EMPTY_GROUPINGS
+                          end
+        final_ges = if ges = grouping_exprs
+                      ges
+                    elsif fge = first_ge
+                      if fge.is_a?(FieldReferenceExpression) && fge.outer_reference_steps.nil? &&
+                         fge.field_index >= 0 && fge.field_index < 64
+                        FieldReferenceExpression::SINGLE_FIELD_EXPR_ARRAYS.to_unsafe[fge.field_index]
+                      else
+                        [fge]
+                      end
+                    else
+                      EMPTY_EXPRS
+                    end
+        new(
+          inp || raise(Error.new("AggregateRel missing input")),
+          final_groupings,
+          measures || EMPTY_MEASURES,
+          final_ges,
+          common
+        )
       end
 
       def self.from_proto_inner(bytes : Bytes) : AggregateRel
-        common = RelCommon.direct
-        inp : Rel? = nil
-        groupings = [] of AggregateGrouping
-        measures = [] of AggregateMeasure
-        grouping_exprs = [] of Expression
-
-        r = ProtoReader.new(bytes)
-        r.each_field do |fn, wt|
-          case fn
-          when 1 then common = RelCommon.from_proto(r.read_bytes)
-          when 2 then inp = Rel.from_proto(r.read_bytes)
-          when 3 then groupings << AggregateGrouping.from_proto(r.read_bytes)
-          when 4 then measures << AggregateMeasure.from_proto(r.read_bytes)
-          when 5 then grouping_exprs << Expression.from_proto(r.read_bytes)
-          else        r.skip(wt)
-          end
-        end
-        new(inp || raise(Error.new("AggregateRel missing input")), groupings, measures, grouping_exprs, common)
+        decode_inner(SliceReader.new(bytes))
       end
     end
 
@@ -2188,31 +2500,31 @@ module Querious
         super(common)
       end
 
-      def to_proto : Bytes
-        inner = ProtoWriter.new
-        inner.write_message_field(1, @common.to_proto)
-        inner.write_message_field(2, @input.to_proto)
-        @sorts.each { |s| inner.write_message_field(3, s.to_proto) }
-
-        w = ProtoWriter.new
-        w.write_message_field(5, inner.to_slice)
-        w.to_slice
+      def encode_to(w : FastWriterRef) : Nil
+        w.write_message(5) do
+          w.write_message(1) { @common.encode_to(w) }
+          w.write_message(2) { @input.encode_to(w) }
+          @sorts.each { |s| w.write_message(3) { s.encode_to(w) } }
+        end
       end
 
-      def self.from_proto_inner(bytes : Bytes) : SortRel
+      def self.decode_inner(r : SliceReader) : SortRel
         common = RelCommon.direct
         inp : Rel? = nil
-        sorts = [] of SortField
-        r = ProtoReader.new(bytes)
+        sorts = Array(SortField).new(2)
         r.each_field do |fn, wt|
           case fn
-          when 1 then common = RelCommon.from_proto(r.read_bytes)
-          when 2 then inp = Rel.from_proto(r.read_bytes)
-          when 3 then sorts << SortField.from_proto(r.read_bytes)
+          when 1 then common = RelCommon.decode_from(r.read_sub_reader)
+          when 2 then inp = Rel.decode_from(r.read_sub_reader)
+          when 3 then sorts << SortField.decode_from(r.read_sub_reader)
           else        r.skip(wt)
           end
         end
         new(inp || raise(Error.new("SortRel missing input")), sorts, common)
+      end
+
+      def self.from_proto_inner(bytes : Bytes) : SortRel
+        decode_inner(SliceReader.new(bytes))
       end
     end
 
@@ -2234,25 +2546,22 @@ module Querious
         super(common)
       end
 
-      def to_proto : Bytes
-        inner = ProtoWriter.new
-        inner.write_message_field(1, @common.to_proto)
-        inner.write_message_field(2, @left.to_proto)
-        inner.write_message_field(3, @right.to_proto)
-        if ex = @expression
-          inner.write_message_field(4, ex.to_proto)
+      def encode_to(w : FastWriterRef) : Nil
+        w.write_message(6) do
+          w.write_message(1) { @common.encode_to(w) }
+          w.write_message(2) { @left.encode_to(w) }
+          w.write_message(3) { @right.encode_to(w) }
+          if ex = @expression
+            w.write_message(4) { ex.encode_to(w) }
+          end
+          if pf = @post_join_filter
+            w.write_message(5) { pf.encode_to(w) }
+          end
+          w.write_int32_field(6, @join_type.value)
         end
-        if pf = @post_join_filter
-          inner.write_message_field(5, pf.to_proto)
-        end
-        inner.write_int32_field(6, @join_type.value)
-
-        w = ProtoWriter.new
-        w.write_message_field(6, inner.to_slice)
-        w.to_slice
       end
 
-      def self.from_proto_inner(bytes : Bytes) : JoinRel
+      def self.decode_inner(r : SliceReader) : JoinRel
         common = RelCommon.direct
         left : Rel? = nil
         right : Rel? = nil
@@ -2260,14 +2569,13 @@ module Querious
         post : Expression? = nil
         jtype = SubstraitJoinType::Unspecified
 
-        r = ProtoReader.new(bytes)
         r.each_field do |fn, wt|
           case fn
-          when 1 then common = RelCommon.from_proto(r.read_bytes)
-          when 2 then left = Rel.from_proto(r.read_bytes)
-          when 3 then right = Rel.from_proto(r.read_bytes)
-          when 4 then expr = Expression.from_proto(r.read_bytes)
-          when 5 then post = Expression.from_proto(r.read_bytes)
+          when 1 then common = RelCommon.decode_from(r.read_sub_reader)
+          when 2 then left = Rel.decode_from(r.read_sub_reader)
+          when 3 then right = Rel.decode_from(r.read_sub_reader)
+          when 4 then expr = Expression.decode_from(r.read_sub_reader)
+          when 5 then post = Expression.decode_from(r.read_sub_reader)
           when 6 then jtype = SubstraitJoinType.from_value?(r.read_int32) || SubstraitJoinType::Unspecified
           else        r.skip(wt)
           end
@@ -2281,6 +2589,10 @@ module Querious
           common
         )
       end
+
+      def self.from_proto_inner(bytes : Bytes) : JoinRel
+        decode_inner(SliceReader.new(bytes))
+      end
     end
 
     class ProjectRel < Rel
@@ -2291,31 +2603,31 @@ module Querious
         super(common)
       end
 
-      def to_proto : Bytes
-        inner = ProtoWriter.new
-        inner.write_message_field(1, @common.to_proto)
-        inner.write_message_field(2, @input.to_proto)
-        @expressions.each { |e| inner.write_message_field(3, e.to_proto) }
-
-        w = ProtoWriter.new
-        w.write_message_field(7, inner.to_slice)
-        w.to_slice
+      def encode_to(w : FastWriterRef) : Nil
+        w.write_message(7, 2) do
+          w.write_message(1) { @common.encode_to(w) }
+          w.write_message(2, 2) { @input.encode_to(w) }
+          @expressions.each { |e| w.write_message(3) { e.encode_to(w) } }
+        end
       end
 
-      def self.from_proto_inner(bytes : Bytes) : ProjectRel
+      def self.decode_inner(r : SliceReader) : ProjectRel
         common = RelCommon.direct
         inp : Rel? = nil
-        exprs = [] of Expression
-        r = ProtoReader.new(bytes)
+        exprs = Array(Expression).new(4)
         r.each_field do |fn, wt|
           case fn
-          when 1 then common = RelCommon.from_proto(r.read_bytes)
-          when 2 then inp = Rel.from_proto(r.read_bytes)
-          when 3 then exprs << Expression.from_proto(r.read_bytes)
+          when 1 then common = RelCommon.decode_from(r.read_sub_reader)
+          when 2 then inp = Rel.decode_from(r.read_sub_reader)
+          when 3 then exprs << Expression.decode_from(r.read_sub_reader)
           else        r.skip(wt)
           end
         end
         new(inp || raise(Error.new("ProjectRel missing input")), exprs, common)
+      end
+
+      def self.from_proto_inner(bytes : Bytes) : ProjectRel
+        decode_inner(SliceReader.new(bytes))
       end
     end
 
@@ -2323,28 +2635,36 @@ module Querious
       getter input : Rel
       getter names : Array(String)
 
-      def initialize(@input : Rel, @names : Array(String) = [] of String)
+      def initialize(@input : Rel, @names : Array(String) = EMPTY_STRINGS)
+      end
+
+      def encode_to(w : FastWriterRef) : Nil
+        w.write_message(1, 2) { @input.encode_to(w) }
+        @names.each { |n| w.write_string_field(2, n, emit_empty: true) }
       end
 
       def to_proto : Bytes
-        w = ProtoWriter.new
-        w.write_message_field(1, @input.to_proto)
-        @names.each { |n| w.write_string_field_always(2, n) }
-        w.to_slice
+        Flight::Protobuf.encode_fast { |w| encode_to(w) }
+      end
+
+      def self.decode_from(r : SliceReader) : RelRoot
+        inp : Rel? = nil
+        names : Array(String)? = nil
+        r.each_field do |fn, wt|
+          case fn
+          when 1 then inp = Rel.decode_from(r.read_sub_reader)
+          when 2
+            ns = names ||= Array(String).new(4)
+            ns << r.read_string
+          else
+            r.skip(wt)
+          end
+        end
+        new(inp || raise(Error.new("RelRoot missing input")), names || EMPTY_STRINGS)
       end
 
       def self.from_proto(bytes : Bytes) : RelRoot
-        inp : Rel? = nil
-        names = [] of String
-        r = ProtoReader.new(bytes)
-        r.each_field do |fn, wt|
-          case fn
-          when 1 then inp = Rel.from_proto(r.read_bytes)
-          when 2 then names << r.read_string
-          else        r.skip(wt)
-          end
-        end
-        new(inp || raise(Error.new("RelRoot missing input")), names)
+        decode_from(SliceReader.new(bytes))
       end
     end
 
@@ -2355,28 +2675,33 @@ module Querious
       def initialize(@rel : Rel? = nil, @root : RelRoot? = nil)
       end
 
-      def to_proto : Bytes
-        w = ProtoWriter.new
+      def encode_to(w : FastWriterRef) : Nil
         if r = @rel
-          w.write_message_field(1, r.to_proto)
+          w.write_message(1, 2) { r.encode_to(w) }
         elsif rt = @root
-          w.write_message_field(2, rt.to_proto)
+          w.write_message(2, 2) { rt.encode_to(w) }
         end
-        w.to_slice
       end
 
-      def self.from_proto(bytes : Bytes) : PlanRel
+      def to_proto : Bytes
+        Flight::Protobuf.encode_fast { |w| encode_to(w) }
+      end
+
+      def self.decode_from(r : SliceReader) : PlanRel
         rel : Rel? = nil
         root : RelRoot? = nil
-        r = ProtoReader.new(bytes)
         r.each_field do |fn, wt|
           case fn
-          when 1 then rel = Rel.from_proto(r.read_bytes)
-          when 2 then root = RelRoot.from_proto(r.read_bytes)
+          when 1 then rel = Rel.decode_from(r.read_sub_reader)
+          when 2 then root = RelRoot.decode_from(r.read_sub_reader)
           else        r.skip(wt)
           end
         end
         new(rel, root)
+      end
+
+      def self.from_proto(bytes : Bytes) : PlanRel
+        decode_from(SliceReader.new(bytes))
       end
     end
 
@@ -2393,13 +2718,13 @@ module Querious
 
       def initialize(
         @version : Version = Version.new,
-        @extension_uris : Array(SimpleExtensionURI) = [] of SimpleExtensionURI,
-        @extensions : Array(SimpleExtensionDeclaration) = [] of SimpleExtensionDeclaration,
-        @relations : Array(PlanRel) = [] of PlanRel,
-        @expected_type_urls : Array(String) = [] of String,
+        @extension_uris : Array(SimpleExtensionURI) = EMPTY_URIS,
+        @extensions : Array(SimpleExtensionDeclaration) = EMPTY_EXTS,
+        @relations : Array(PlanRel) = EMPTY_PLAN_RELS,
+        @expected_type_urls : Array(String) = EMPTY_STRINGS,
         @enhancement_type_url : String? = nil,
         @enhancement_value : Bytes? = nil,
-        @optimizations : Array(ProtoAny) = [] of ProtoAny,
+        @optimizations : Array(ProtoAny) = EMPTY_PROTO_ANYS,
       )
       end
 
@@ -2438,48 +2763,79 @@ module Querious
         @extensions.compact_map { |ext| ext.extension_type.try(&.name) }
       end
 
-      def to_protobuf : Bytes
-        w = ProtoWriter.new
-        @extension_uris.each { |u| w.write_message_field(8, u.to_proto) }
-        @extensions.each { |e| w.write_message_field(2, e.to_proto) }
-        @relations.each { |rel| w.write_message_field(3, rel.to_proto) }
-        if adv = advanced_extensions
-          w.write_message_field(4, adv.to_proto)
+      def encode_to(w : FastWriterRef) : Nil
+        @extension_uris.each { |u| w.write_message(8) { u.encode_to(w) } }
+        @extensions.each { |e| w.write_message(2) { e.encode_to(w) } }
+        @relations.each { |rel| w.write_message(3, 2) { rel.encode_to(w) } }
+        if !@enhancement_type_url.nil? || !@enhancement_value.nil? || !@optimizations.empty?
+          w.write_message(4) do
+            @optimizations.each { |opt| w.write_message(1) { opt.encode_to(w) } }
+            if @enhancement_type_url || @enhancement_value
+              w.write_message(2) do
+                if url = @enhancement_type_url
+                  w.write_string_field(1, url)
+                end
+                if val = @enhancement_value
+                  w.write_bytes_field(2, val)
+                end
+              end
+            end
+          end
         end
         @expected_type_urls.each { |url| w.write_string_field(5, url) }
-        w.write_message_field(6, @version.to_proto)
-        w.to_slice
+        w.write_message(6) { @version.encode_to(w) }
+      end
+
+      def to_protobuf : Bytes
+        Flight::Protobuf.encode_fast { |w| encode_to(w) }
       end
 
       def self.from_protobuf(bytes : Bytes) : SubstraitPlan
         version = Version.new(0_u32, 0_u32, 0_u32, "", "")
-        uris = [] of SimpleExtensionURI
-        exts = [] of SimpleExtensionDeclaration
-        rels = [] of PlanRel
-        urls = [] of String
+        uris : Array(SimpleExtensionURI)? = nil
+        exts : Array(SimpleExtensionDeclaration)? = nil
+        rels : Array(PlanRel)? = nil
+        urls : Array(String)? = nil
         enh_type_url : String? = nil
         enh_value : Bytes? = nil
-        opts = [] of ProtoAny
+        opts : Array(ProtoAny)? = nil
 
-        r = ProtoReader.new(bytes)
+        r = SliceReader.new(bytes)
         r.each_field do |fn, wt|
           case fn
-          when 1, 8 then uris << SimpleExtensionURI.from_proto(r.read_bytes)
-          when 2    then exts << SimpleExtensionDeclaration.from_proto(r.read_bytes)
-          when 3    then rels << PlanRel.from_proto(r.read_bytes)
+          when 1, 8
+            u = uris ||= Array(SimpleExtensionURI).new(4)
+            u << SimpleExtensionURI.decode_from(r.read_sub_reader)
+          when 2
+            e = exts ||= Array(SimpleExtensionDeclaration).new(4)
+            e << SimpleExtensionDeclaration.decode_from(r.read_sub_reader)
+          when 3
+            rl = rels ||= Array(PlanRel).new(1)
+            rl << PlanRel.decode_from(r.read_sub_reader)
           when 4
-            adv = AdvancedExtension.from_proto(r.read_bytes)
+            adv = AdvancedExtension.decode_from(r.read_sub_reader)
             opts = adv.optimizations
             if enh = adv.enhancement
               enh_type_url = enh.type_url
               enh_value = enh.value
             end
-          when 5 then urls << r.read_string
-          when 6 then version = Version.from_proto(r.read_bytes)
+          when 5
+            ul = urls ||= Array(String).new(2)
+            ul << r.read_string
+          when 6 then version = Version.decode_from(r.read_sub_reader)
           else        r.skip(wt)
           end
         end
-        new(version, uris, exts, rels, urls, enh_type_url, enh_value, opts)
+        new(
+          version,
+          uris || EMPTY_URIS,
+          exts || EMPTY_EXTS,
+          rels || EMPTY_PLAN_RELS,
+          urls || EMPTY_STRINGS,
+          enh_type_url,
+          enh_value,
+          opts || EMPTY_PROTO_ANYS
+        )
       end
     end
 
