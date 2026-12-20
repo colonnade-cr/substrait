@@ -223,7 +223,7 @@ module Querious
 
       def to_proto : Bytes
         w = ProtoWriter.new
-        w.write_uint32_field(1, @extension_uri_reference)
+        w.write_uint32_field(4, @extension_uri_reference)
         w.write_uint32_field(2, @type_anchor)
         w.write_string_field(3, @name)
         w.to_slice
@@ -236,10 +236,10 @@ module Querious
         r = ProtoReader.new(bytes)
         r.each_field do |fn, wt|
           case fn
-          when 1 then uri_ref = r.read_uint32
-          when 2 then anchor = r.read_uint32
-          when 3 then name = r.read_string
-          else        r.skip(wt)
+          when 1, 4 then uri_ref = r.read_uint32
+          when 2    then anchor = r.read_uint32
+          when 3    then name = r.read_string
+          else           r.skip(wt)
           end
         end
         new(uri_ref, anchor, name)
@@ -256,7 +256,7 @@ module Querious
 
       def to_proto : Bytes
         w = ProtoWriter.new
-        w.write_uint32_field(1, @extension_uri_reference)
+        w.write_uint32_field(4, @extension_uri_reference)
         w.write_uint32_field(2, @type_variation_anchor)
         w.write_string_field(3, @name)
         w.to_slice
@@ -269,10 +269,10 @@ module Querious
         r = ProtoReader.new(bytes)
         r.each_field do |fn, wt|
           case fn
-          when 1 then uri_ref = r.read_uint32
-          when 2 then anchor = r.read_uint32
-          when 3 then name = r.read_string
-          else        r.skip(wt)
+          when 1, 4 then uri_ref = r.read_uint32
+          when 2    then anchor = r.read_uint32
+          when 3    then name = r.read_string
+          else           r.skip(wt)
           end
         end
         new(uri_ref, anchor, name)
@@ -289,7 +289,7 @@ module Querious
 
       def to_proto : Bytes
         w = ProtoWriter.new
-        w.write_uint32_field(1, @extension_uri_reference)
+        w.write_uint32_field(4, @extension_uri_reference)
         w.write_uint32_field(2, @function_anchor)
         w.write_string_field(3, @name)
         w.to_slice
@@ -302,10 +302,10 @@ module Querious
         r = ProtoReader.new(bytes)
         r.each_field do |fn, wt|
           case fn
-          when 1 then uri_ref = r.read_uint32
-          when 2 then anchor = r.read_uint32
-          when 3 then name = r.read_string
-          else        r.skip(wt)
+          when 1, 4 then uri_ref = r.read_uint32
+          when 2    then anchor = r.read_uint32
+          when 3    then name = r.read_string
+          else           r.skip(wt)
           end
         end
         new(uri_ref, anchor, name)
@@ -2071,8 +2071,12 @@ module Querious
         inner = ProtoWriter.new
         inner.write_message_field(1, @common.to_proto)
         inner.write_message_field(2, @input.to_proto)
-        inner.write_int64_field(3, @offset)
-        inner.write_int64_field(4, @count, emit_default: true)
+        if @offset != 0_i64
+          inner.write_message_field(5, LiteralExpression.new(LiteralKind::I64, @offset).to_proto)
+        end
+        if @count >= 0_i64
+          inner.write_message_field(6, LiteralExpression.new(LiteralKind::I64, @count).to_proto)
+        end
 
         w = ProtoWriter.new
         w.write_message_field(3, inner.to_slice)
@@ -2085,7 +2089,6 @@ module Querious
         offset = 0_i64
         count = 0_i64
         has_legacy_count = false
-        has_offset_expr = false
         has_count_expr = false
         r = ProtoReader.new(bytes)
         r.each_field do |fn, wt|
@@ -2097,7 +2100,6 @@ module Querious
             count = r.read_int64
             has_legacy_count = true
           when 5
-            has_offset_expr = true
             offset = extract_int64_expr(Expression.from_proto(r.read_bytes), default_on_null: 0_i64)
           when 6
             has_count_expr = true
@@ -2106,7 +2108,7 @@ module Querious
             r.skip(wt)
           end
         end
-        if has_offset_expr && !has_count_expr && !has_legacy_count
+        if !has_count_expr && !has_legacy_count
           count = -1_i64
         end
         new(inp || raise(Error.new("FetchRel missing input")), offset, count, common)
@@ -2438,7 +2440,7 @@ module Querious
 
       def to_protobuf : Bytes
         w = ProtoWriter.new
-        @extension_uris.each { |u| w.write_message_field(1, u.to_proto) }
+        @extension_uris.each { |u| w.write_message_field(8, u.to_proto) }
         @extensions.each { |e| w.write_message_field(2, e.to_proto) }
         @relations.each { |rel| w.write_message_field(3, rel.to_proto) }
         if adv = advanced_extensions
@@ -2462,9 +2464,9 @@ module Querious
         r = ProtoReader.new(bytes)
         r.each_field do |fn, wt|
           case fn
-          when 1 then uris << SimpleExtensionURI.from_proto(r.read_bytes)
-          when 2 then exts << SimpleExtensionDeclaration.from_proto(r.read_bytes)
-          when 3 then rels << PlanRel.from_proto(r.read_bytes)
+          when 1, 8 then uris << SimpleExtensionURI.from_proto(r.read_bytes)
+          when 2    then exts << SimpleExtensionDeclaration.from_proto(r.read_bytes)
+          when 3    then rels << PlanRel.from_proto(r.read_bytes)
           when 4
             adv = AdvancedExtension.from_proto(r.read_bytes)
             opts = adv.optimizations
@@ -2746,11 +2748,13 @@ module Querious
           inp_rel = encode_rel(plan.input)
           in_schema = plan.input.schema
 
+          grouping_exprs = [] of Expression
           groupings = if plan.group_exprs.empty?
                         [] of AggregateGrouping
                       else
-                        g_exprs = plan.group_exprs.map { |g| encode_expr(g, in_schema) }
-                        [AggregateGrouping.new(g_exprs)]
+                        grouping_exprs = plan.group_exprs.map { |g| encode_expr(g, in_schema) }
+                        refs = (0...grouping_exprs.size).to_a
+                        [AggregateGrouping.new(expression_references: refs)]
                       end
 
           measures = plan.aggr_exprs.map do |a|
@@ -2759,7 +2763,7 @@ module Querious
             AggregateMeasure.new(agg_fn)
           end
 
-          AggregateRel.new(inp_rel, groupings, measures)
+          AggregateRel.new(inp_rel, groupings, measures, grouping_exprs)
         end
 
         private def encode_aggregate_function(expr : AggregateExpr, schema : Columnar::Schema) : AggregateFunction
