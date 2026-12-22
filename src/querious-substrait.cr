@@ -1,3 +1,3 @@
 require "querious-engine"
-require "querious-proto"
+require "protobuf"
 require "./querious/substrait/substrait"

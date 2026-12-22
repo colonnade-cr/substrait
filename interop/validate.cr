@@ -53,7 +53,7 @@ def assert_eq(label : String, actual, expected) : Nil
   end
 end
 
-def collect_rows(batches : Array(Querious::Columnar::RecordBatch)) : {Array(String), Array(Array(String))}
+def collect_rows(batches : Array(Arrow::RecordBatch)) : {Array(String), Array(Array(String))}
   return {[] of String, [] of Array(String)} if batches.empty?
   names = batches[0].schema.column_names
   rows = [] of Array(String)
@@ -63,7 +63,7 @@ def collect_rows(batches : Array(Querious::Columnar::RecordBatch)) : {Array(Stri
       phys_r = sel ? sel[r].to_i32 : r
       row = Array(String).new(b.column_count) do |c|
         raw_col = b[c]
-        col, idx = if raw_col.is_a?(Querious::Columnar::ConstantArray)
+        col, idx = if raw_col.is_a?(Arrow::ConstantArray)
                      {raw_col.value, 0}
                    else
                      {raw_col, phys_r}
@@ -72,10 +72,10 @@ def collect_rows(batches : Array(Querious::Columnar::RecordBatch)) : {Array(Stri
           "NULL"
         else
           case col
-          when Querious::Columnar::Int64Array    then col[idx].to_s
-          when Querious::Columnar::Float64Array  then sprintf("%.2f", col[idx].not_nil!)
-          when Querious::Columnar::BooleanArray  then col[idx].to_s
-          when Querious::Columnar::Utf8ViewArray then col[idx].to_s
+          when Arrow::Int64Array    then col[idx].to_s
+          when Arrow::Float64Array  then sprintf("%.2f", col[idx].not_nil!)
+          when Arrow::BooleanArray  then col[idx].to_s
+          when Arrow::Utf8ViewArray then col[idx].to_s
           else                                        raise "Unexpected column array #{col.class}"
           end
         end
@@ -97,49 +97,49 @@ Dir.mkdir_p(work_dir)
 begin
   rust_bin = ensure_rust_helper!
 
-  pool = Querious::Columnar::MemoryPool.new
+  pool = Arrow::MemoryPool.new
   session = Querious::Session.new(Querious::RuntimeEnv.new(memory_pool: pool))
 
-  sales_schema = Querious::Columnar::Schema.new([
-    Querious::Columnar::Field.new("region", Querious::Columnar::DataType.utf8_view, nullable: true),
-    Querious::Columnar::Field.new("amount", Querious::Columnar::DataType.float64, nullable: true),
-    Querious::Columnar::Field.new("qty", Querious::Columnar::DataType.int64, nullable: false),
-    Querious::Columnar::Field.new("active", Querious::Columnar::DataType.boolean, nullable: false),
+  sales_schema = Arrow::Schema.new([
+    Arrow::Field.new("region", Arrow::DataType.utf8_view, nullable: true),
+    Arrow::Field.new("amount", Arrow::DataType.float64, nullable: true),
+    Arrow::Field.new("qty", Arrow::DataType.int64, nullable: false),
+    Arrow::Field.new("active", Arrow::DataType.boolean, nullable: false),
   ])
-  users_schema = Querious::Columnar::Schema.new([
-    Querious::Columnar::Field.new("id", Querious::Columnar::DataType.int64, nullable: false),
-    Querious::Columnar::Field.new("name", Querious::Columnar::DataType.utf8_view, nullable: false),
+  users_schema = Arrow::Schema.new([
+    Arrow::Field.new("id", Arrow::DataType.int64, nullable: false),
+    Arrow::Field.new("name", Arrow::DataType.utf8_view, nullable: false),
   ])
-  orders_schema = Querious::Columnar::Schema.new([
-    Querious::Columnar::Field.new("order_id", Querious::Columnar::DataType.int64, nullable: false),
-    Querious::Columnar::Field.new("user_id", Querious::Columnar::DataType.int64, nullable: false),
-    Querious::Columnar::Field.new("total", Querious::Columnar::DataType.float64, nullable: false),
+  orders_schema = Arrow::Schema.new([
+    Arrow::Field.new("order_id", Arrow::DataType.int64, nullable: false),
+    Arrow::Field.new("user_id", Arrow::DataType.int64, nullable: false),
+    Arrow::Field.new("total", Arrow::DataType.float64, nullable: false),
   ])
 
-  sales_batch = Querious::Columnar::RecordBatch.new(sales_schema, [
-    Querious::Columnar::Utf8ViewArray.from_nullable(["east", "west", "east", "north", nil, "south"], pool: pool),
-    Querious::Columnar::Float64Array.from_nullable([15.5, 100.0, 40.0, 25.0, 500.0, 60.0], pool: pool),
-    Querious::Columnar::Int64Array.from_values([2_i64, 1_i64, 3_i64, 4_i64, 1_i64, 2_i64], pool: pool),
-    Querious::Columnar::BooleanArray.from_values([true, true, true, false, true, true], pool: pool),
-  ] of Querious::Columnar::ColumnArray)
+  sales_batch = Arrow::RecordBatch.new(sales_schema, [
+    Arrow::Utf8ViewArray.from_nullable(["east", "west", "east", "north", nil, "south"], pool: pool),
+    Arrow::Float64Array.from_nullable([15.5, 100.0, 40.0, 25.0, 500.0, 60.0], pool: pool),
+    Arrow::Int64Array.from_values([2_i64, 1_i64, 3_i64, 4_i64, 1_i64, 2_i64], pool: pool),
+    Arrow::BooleanArray.from_values([true, true, true, false, true, true], pool: pool),
+  ] of Arrow::ColumnArray)
 
-  archive_batch = Querious::Columnar::RecordBatch.new(sales_schema, [
-    Querious::Columnar::Utf8ViewArray.from_nullable(["east", "west"], pool: pool),
-    Querious::Columnar::Float64Array.from_nullable([12.0, 30.0], pool: pool),
-    Querious::Columnar::Int64Array.from_values([1_i64, 2_i64], pool: pool),
-    Querious::Columnar::BooleanArray.from_values([true, false], pool: pool),
-  ] of Querious::Columnar::ColumnArray)
+  archive_batch = Arrow::RecordBatch.new(sales_schema, [
+    Arrow::Utf8ViewArray.from_nullable(["east", "west"], pool: pool),
+    Arrow::Float64Array.from_nullable([12.0, 30.0], pool: pool),
+    Arrow::Int64Array.from_values([1_i64, 2_i64], pool: pool),
+    Arrow::BooleanArray.from_values([true, false], pool: pool),
+  ] of Arrow::ColumnArray)
 
-  users_batch = Querious::Columnar::RecordBatch.new(users_schema, [
-    Querious::Columnar::Int64Array.from_values([1_i64, 2_i64, 3_i64], pool: pool),
-    Querious::Columnar::Utf8ViewArray.from_values(["alice", "bob", "carol"], pool: pool),
-  ] of Querious::Columnar::ColumnArray)
+  users_batch = Arrow::RecordBatch.new(users_schema, [
+    Arrow::Int64Array.from_values([1_i64, 2_i64, 3_i64], pool: pool),
+    Arrow::Utf8ViewArray.from_values(["alice", "bob", "carol"], pool: pool),
+  ] of Arrow::ColumnArray)
 
-  orders_batch = Querious::Columnar::RecordBatch.new(orders_schema, [
-    Querious::Columnar::Int64Array.from_values([101_i64, 102_i64, 103_i64], pool: pool),
-    Querious::Columnar::Int64Array.from_values([1_i64, 1_i64, 2_i64], pool: pool),
-    Querious::Columnar::Float64Array.from_values([25.0, 75.0, 50.0], pool: pool),
-  ] of Querious::Columnar::ColumnArray)
+  orders_batch = Arrow::RecordBatch.new(orders_schema, [
+    Arrow::Int64Array.from_values([101_i64, 102_i64, 103_i64], pool: pool),
+    Arrow::Int64Array.from_values([1_i64, 1_i64, 2_i64], pool: pool),
+    Arrow::Float64Array.from_values([25.0, 75.0, 50.0], pool: pool),
+  ] of Arrow::ColumnArray)
 
   sales_tbl = session.register_batches("sales", sales_schema, [sales_batch])
   archive_tbl = session.register_batches("sales_archive", sales_schema, [archive_batch])

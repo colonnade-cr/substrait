@@ -89,7 +89,7 @@ module BenchHarness
   end
 end
 
-alias C = Querious::Columnar
+alias C = Arrow
 
 json_mode = ARGV.includes?("--json")
 results = [] of BenchHarness::Result

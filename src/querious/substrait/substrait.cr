@@ -1,5 +1,5 @@
 require "querious-engine"
-require "querious-proto"
+require "protobuf"
 
 module Querious
   # Official Substrait Protobuf v3 Plan Serialization & Deserialization.
@@ -27,118 +27,34 @@ module Querious
     URI_QUERIOUS_UDFS  = "urn:querious:udfs"
 
     # ------------------------------------------------------------------
-    # Protobuf Wire Extensions (reusing `Querious::Flight::Protobuf`)
+    # Protobuf Wire Compatibility Wrappers (delegating to `::Protobuf`)
     # ------------------------------------------------------------------
-    class ProtoWriter < Flight::Protobuf::Writer
-      def write_uint32_field(field_num : Int32, value : UInt32, emit_default : Bool = false) : Nil
-        return if !emit_default && value == 0_u32
-        write_tag(field_num, Flight::Protobuf::WIRE_VARINT)
-        write_varint(value.to_u64)
-      end
-
-      def write_int32_field(field_num : Int32, value : Int32, emit_default : Bool = false) : Nil
-        return if !emit_default && value == 0
-        write_tag(field_num, Flight::Protobuf::WIRE_VARINT)
-        # Proto3 int32 negative values are sign-extended to 64-bit two's complement varints.
-        write_varint(value.to_i64.to_u64!)
-      end
-
-      def write_int64_field(field_num : Int32, value : Int64, emit_default : Bool = false) : Nil
-        return if !emit_default && value == 0_i64
-        write_tag(field_num, Flight::Protobuf::WIRE_VARINT)
-        write_varint(value.to_u64!)
-      end
-
-      def write_bool_field(field_num : Int32, value : Bool, emit_default : Bool = false) : Nil
-        return if !emit_default && !value
-        write_tag(field_num, Flight::Protobuf::WIRE_VARINT)
-        write_varint(value ? 1_u64 : 0_u64)
-      end
-
-      def write_float_field(field_num : Int32, value : Float32, emit_default : Bool = false) : Nil
-        return if !emit_default && value == 0.0_f32
-        write_tag(field_num, Flight::Protobuf::WIRE_FIXED32)
-        IO::ByteFormat::LittleEndian.encode(value, @io)
-      end
-
-      def write_double_field(field_num : Int32, value : Float64, emit_default : Bool = false) : Nil
-        return if !emit_default && value == 0.0_f64
-        write_tag(field_num, Flight::Protobuf::WIRE_FIXED64)
-        IO::ByteFormat::LittleEndian.encode(value, @io)
-      end
-
+    class ProtoWriter < ::Protobuf::Writer
       def write_string_field_always(field_num : Int32, str : String) : Nil
-        write_bytes_field_always(field_num, str.to_slice)
+        write_string_field(field_num, str, emit_empty: true)
       end
 
       def write_bytes_field_always(field_num : Int32, bytes : Bytes) : Nil
-        write_tag(field_num, Flight::Protobuf::WIRE_LEN)
-        write_varint(bytes.size.to_u64)
-        @io.write(bytes) if bytes.size > 0
-      end
-
-      def write_packed_int32_field(field_num : Int32, values : Array(Int32)) : Nil
-        return if values.empty?
-        sub = ProtoWriter.new
-        values.each { |v| sub.write_raw_varint(v.to_i64.to_u64!) }
-        write_message_field(field_num, sub.to_slice)
-      end
-
-      protected def write_raw_varint(value : UInt64) : Nil
-        write_varint(value)
+        write_bytes_field(field_num, bytes, emit_empty: true)
       end
     end
 
-    class ProtoReader < Flight::Protobuf::Reader
-      def read_uint32 : UInt32
-        read_varint.to_u32!
-      end
-
-      def read_int32 : Int32
-        read_varint.to_i64!.to_i32!
-      end
-
-      def read_int64 : Int64
-        read_varint.to_i64!
-      end
-
-      def read_bool : Bool
-        read_varint != 0_u64
-      end
-
-      def read_float : Float32
-        @io.read_bytes(Float32, IO::ByteFormat::LittleEndian)
-      end
-
-      def read_double : Float64
-        @io.read_bytes(Float64, IO::ByteFormat::LittleEndian)
-      end
-
+    class ProtoReader < ::Protobuf::Reader
       def read_packed_int32(wire_type : UInt8, dest : Array(Int32)) : Nil
         case wire_type
-        when Flight::Protobuf::WIRE_VARINT
-          dest << read_int32
-        when Flight::Protobuf::WIRE_LEN
-          slice = read_bytes
-          sub = ProtoReader.new(slice)
-          while !sub.eof?
-            dest << sub.read_int32
-          end
+        when ::Protobuf::WIRE_VARINT, ::Protobuf::WIRE_LEN
+          read_packed_int32s(wire_type, into: dest)
         else
           skip(wire_type)
         end
-      end
-
-      def eof? : Bool
-        @io.pos >= @len
       end
     end
 
     # ------------------------------------------------------------------
     # Substrait Plan, Version & Extensions Messages
     # ------------------------------------------------------------------
-    alias FastWriterRef = Flight::Protobuf::FastWriterRef
-    alias SliceReader = Flight::Protobuf::SliceReader
+    alias FastWriterRef = ::Protobuf::FastWriterRef
+    alias SliceReader = ::Protobuf::SliceReader
 
     EMPTY_STRINGS     = [] of String
     EMPTY_TYPES       = [] of SubstraitType
@@ -180,7 +96,7 @@ module Querious
       end
 
       def to_proto : Bytes
-        Flight::Protobuf.encode_fast { |w| encode_to(w) }
+        ::Protobuf.encode_fast { |w| encode_to(w) }
       end
 
       def self.decode_from(r : SliceReader) : Version
@@ -220,7 +136,7 @@ module Querious
       end
 
       def to_proto : Bytes
-        Flight::Protobuf.encode_fast { |w| encode_to(w) }
+        ::Protobuf.encode_fast { |w| encode_to(w) }
       end
 
       def self.decode_from(r : SliceReader) : SimpleExtensionURI
@@ -256,7 +172,7 @@ module Querious
       end
 
       def to_proto : Bytes
-        Flight::Protobuf.encode_fast { |w| encode_to(w) }
+        ::Protobuf.encode_fast { |w| encode_to(w) }
       end
 
       def self.decode_from(r : SliceReader) : ExtensionType
@@ -294,7 +210,7 @@ module Querious
       end
 
       def to_proto : Bytes
-        Flight::Protobuf.encode_fast { |w| encode_to(w) }
+        ::Protobuf.encode_fast { |w| encode_to(w) }
       end
 
       def self.decode_from(r : SliceReader) : ExtensionTypeVariation
@@ -332,7 +248,7 @@ module Querious
       end
 
       def to_proto : Bytes
-        Flight::Protobuf.encode_fast { |w| encode_to(w) }
+        ::Protobuf.encode_fast { |w| encode_to(w) }
       end
 
       def self.decode_from(r : SliceReader) : ExtensionFunction
@@ -386,7 +302,7 @@ module Querious
       end
 
       def to_proto : Bytes
-        Flight::Protobuf.encode_fast { |w| encode_to(w) }
+        ::Protobuf.encode_fast { |w| encode_to(w) }
       end
 
       def self.decode_from(r : SliceReader) : SimpleExtensionDeclaration
@@ -422,7 +338,7 @@ module Querious
       end
 
       def to_proto : Bytes
-        Flight::Protobuf.encode_fast { |w| encode_to(w) }
+        ::Protobuf.encode_fast { |w| encode_to(w) }
       end
 
       def self.decode_from(r : SliceReader) : ProtoAny
@@ -461,7 +377,7 @@ module Querious
       end
 
       def to_proto : Bytes
-        Flight::Protobuf.encode_fast { |w| encode_to(w) }
+        ::Protobuf.encode_fast { |w| encode_to(w) }
       end
 
       def self.decode_from(r : SliceReader) : AdvancedExtension
@@ -616,12 +532,12 @@ module Querious
       end
 
       def to_proto : Bytes
-        Flight::Protobuf.encode_fast { |w| encode_to(w) }
+        ::Protobuf.encode_fast { |w| encode_to(w) }
       end
 
       def self.decode_from(r : SliceReader) : SubstraitType
         r.each_field do |fn, wt|
-          if wt == Flight::Protobuf::WIRE_LEN
+          if wt == ::Protobuf::WIRE_LEN
             tag = case fn
                   when 37 then TypeTag::PrecisionTimestamp
                   when 38 then TypeTag::PrecisionTimestampTZ
@@ -776,7 +692,7 @@ module Querious
       end
 
       def to_proto : Bytes
-        Flight::Protobuf.encode_fast { |w| encode_to(w) }
+        ::Protobuf.encode_fast { |w| encode_to(w) }
       end
 
       def self.decode_from(r : SliceReader) : NamedStruct
@@ -831,7 +747,7 @@ module Querious
       end
 
       def to_proto : Bytes
-        Flight::Protobuf.encode_fast { |w| encode_to(w) }
+        ::Protobuf.encode_fast { |w| encode_to(w) }
       end
 
       def self.decode_from(r : SliceReader) : MaskExpression
@@ -930,7 +846,7 @@ module Querious
       abstract def encode_to(w : FastWriterRef) : Nil
 
       def to_proto : Bytes
-        Flight::Protobuf.encode_fast { |w| encode_to(w) }
+        ::Protobuf.encode_fast { |w| encode_to(w) }
       end
 
       def self.decode_from(r : SliceReader) : Expression
@@ -1174,7 +1090,7 @@ module Querious
             kind = LiteralKind::Map
             value = r.read_bytes
           when 27
-            if wt == Flight::Protobuf::WIRE_LEN
+            if wt == ::Protobuf::WIRE_LEN
               kind = LiteralKind::Null
               null_type = SubstraitType.decode_from(r.read_sub_reader)
               nullable = true
@@ -1186,7 +1102,7 @@ module Querious
             kind = LiteralKind::UUID
             value = r.read_bytes
           when 29
-            if wt == Flight::Protobuf::WIRE_VARINT
+            if wt == ::Protobuf::WIRE_VARINT
               kind = LiteralKind::TimestampTZ
               value = r.read_int64
             else
@@ -1397,7 +1313,7 @@ module Querious
       end
 
       def to_proto : Bytes
-        Flight::Protobuf.encode_fast { |w| encode_to(w) }
+        ::Protobuf.encode_fast { |w| encode_to(w) }
       end
 
       def self.decode_from(r : SliceReader) : FunctionArgument
@@ -1528,7 +1444,7 @@ module Querious
       end
 
       def to_proto : Bytes
-        Flight::Protobuf.encode_fast { |w| encode_to(w) }
+        ::Protobuf.encode_fast { |w| encode_to(w) }
       end
 
       def self.decode_from(r : SliceReader) : IfClause
@@ -1599,7 +1515,7 @@ module Querious
       end
 
       def to_proto : Bytes
-        Flight::Protobuf.encode_fast { |w| encode_to(w) }
+        ::Protobuf.encode_fast { |w| encode_to(w) }
       end
 
       def self.decode_from(r : SliceReader) : SortField
@@ -1650,7 +1566,7 @@ module Querious
       end
 
       def to_proto : Bytes
-        Flight::Protobuf.encode_fast { |w| encode_to(w) }
+        ::Protobuf.encode_fast { |w| encode_to(w) }
       end
 
       def self.decode_from(r : SliceReader) : AggregateFunction
@@ -1739,7 +1655,7 @@ module Querious
       end
 
       def to_proto : Bytes
-        Flight::Protobuf.encode_fast { |w| encode_to(w) }
+        ::Protobuf.encode_fast { |w| encode_to(w) }
       end
 
       def self.decode_from(r : SliceReader) : RelCommon
@@ -1753,7 +1669,7 @@ module Querious
             arr = [] of Int32
             er = r.read_sub_reader
             er.each_field do |efn, ewt|
-              efn == 1 ? er.read_packed_int32(ewt, arr) : er.skip(ewt)
+              efn == 1 ? er.read_packed_int32s(ewt, into: arr) : er.skip(ewt)
             end
             mapping = arr
           else
@@ -1794,7 +1710,7 @@ module Querious
       end
 
       def to_proto : Bytes
-        Flight::Protobuf.encode_fast { |w| encode_to(w) }
+        ::Protobuf.encode_fast { |w| encode_to(w) }
       end
 
       def self.decode_from(r : SliceReader) : AggregateGrouping
@@ -1809,10 +1725,10 @@ module Querious
             es << Expression.decode_from(r.read_sub_reader)
           when 2
             if refs.nil? && !has_single_ref
-              if wt == Flight::Protobuf::WIRE_VARINT
+              if wt == ::Protobuf::WIRE_VARINT
                 single_ref = r.read_int32
                 has_single_ref = true
-              elsif wt == Flight::Protobuf::WIRE_LEN
+              elsif wt == ::Protobuf::WIRE_LEN
                 sub = r.read_sub_reader
                 if sub.remaining?
                   v0 = sub.read_int32
@@ -1837,7 +1753,7 @@ module Querious
                 a << single_ref if has_single_ref
                 a
               end
-              r.read_packed_int32(wt, rf)
+              r.read_packed_int32s(wt, into: rf)
             end
           else
             r.skip(wt)
@@ -1877,7 +1793,7 @@ module Querious
       end
 
       def to_proto : Bytes
-        Flight::Protobuf.encode_fast { |w| encode_to(w) }
+        ::Protobuf.encode_fast { |w| encode_to(w) }
       end
 
       def self.decode_from(r : SliceReader) : AggregateMeasure
@@ -1945,7 +1861,7 @@ module Querious
       end
 
       def to_proto : Bytes
-        Flight::Protobuf.encode_fast { |w| encode_to(w) }
+        ::Protobuf.encode_fast { |w| encode_to(w) }
       end
 
       def self.decode_from(r : SliceReader) : WindowBound
@@ -2074,7 +1990,7 @@ module Querious
       abstract def encode_to(w : FastWriterRef) : Nil
 
       def to_proto : Bytes
-        Flight::Protobuf.encode_fast { |w| encode_to(w) }
+        ::Protobuf.encode_fast { |w| encode_to(w) }
       end
 
       def self.decode_from(r : SliceReader) : Rel
@@ -2644,7 +2560,7 @@ module Querious
       end
 
       def to_proto : Bytes
-        Flight::Protobuf.encode_fast { |w| encode_to(w) }
+        ::Protobuf.encode_fast { |w| encode_to(w) }
       end
 
       def self.decode_from(r : SliceReader) : RelRoot
@@ -2684,7 +2600,7 @@ module Querious
       end
 
       def to_proto : Bytes
-        Flight::Protobuf.encode_fast { |w| encode_to(w) }
+        ::Protobuf.encode_fast { |w| encode_to(w) }
       end
 
       def self.decode_from(r : SliceReader) : PlanRel
@@ -2787,7 +2703,7 @@ module Querious
       end
 
       def to_protobuf : Bytes
-        Flight::Protobuf.encode_fast { |w| encode_to(w) }
+        ::Protobuf.encode_fast { |w| encode_to(w) }
       end
 
       def self.from_protobuf(bytes : Bytes) : SubstraitPlan
@@ -2990,7 +2906,7 @@ module Querious
           ProjectRel.new(inp_rel, exprs, RelCommon.direct)
         end
 
-        private def encode_window_function(we : WindowExpr, schema : Columnar::Schema) : WindowFunctionExpression
+        private def encode_window_function(we : WindowExpr, schema : Arrow::Schema) : WindowFunctionExpression
           uri, fn_name = case we.func
                          when .row_number? then {URI_WINDOW_FNS, "row_number"}
                          when .rank?       then {URI_WINDOW_FNS, "rank"}
@@ -3040,7 +2956,7 @@ module Querious
           )
         end
 
-        private def encode_window_bound(b : SQL::WindowFrameBound) : WindowBound
+        private def encode_window_bound(b : SqlParser::WindowFrameBound) : WindowBound
           case b.kind
           when .unbounded_preceding?, .unbounded_following?
             WindowBound.new(WindowBoundKind::Unbounded)
@@ -3122,7 +3038,7 @@ module Querious
           AggregateRel.new(inp_rel, groupings, measures, grouping_exprs)
         end
 
-        private def encode_aggregate_function(expr : AggregateExpr, schema : Columnar::Schema) : AggregateFunction
+        private def encode_aggregate_function(expr : AggregateExpr, schema : Arrow::Schema) : AggregateFunction
           invocation = AggregationInvocation::All
           uri, fn_name = case expr.func
                          when .sum?       then {URI_AGG_ARITHMETIC, "sum"}
@@ -3174,7 +3090,7 @@ module Querious
           left_width = plan.left.schema.size
 
           eq_ref = intern_function(URI_COMPARISON, "equal")
-          bool_type = encode_type(Columnar::DataType.boolean, nullable: true)
+          bool_type = encode_type(Arrow::DataType.boolean, nullable: true)
 
           conjuncts = plan.on.map do |lk, rk|
             l_idx = plan.left.schema.index_of(lk)
@@ -3231,7 +3147,7 @@ module Querious
           SortRel.new(inp_rel, sorts)
         end
 
-        private def encode_expr(expr : LogicalExpr, schema : Columnar::Schema) : Expression
+        private def encode_expr(expr : LogicalExpr, schema : Arrow::Schema) : Expression
           case expr
           when AliasExpr
             encode_expr(expr.expr, schema)
@@ -3244,7 +3160,7 @@ module Querious
             encode_binary(expr, schema)
           when NotExpr
             fn_ref = intern_function(URI_BOOLEAN, "not")
-            out_type = encode_type(Columnar::DataType.boolean, nullable: expr.nullable?(schema))
+            out_type = encode_type(Arrow::DataType.boolean, nullable: expr.nullable?(schema))
             ScalarFunctionExpression.new(
               fn_ref,
               [FunctionArgument.new(value: encode_expr(expr.expr, schema))],
@@ -3253,7 +3169,7 @@ module Querious
           when IsNullExpr
             fn_name = expr.negated? ? "is_not_null" : "is_null"
             fn_ref = intern_function(URI_COMPARISON, fn_name)
-            out_type = encode_type(Columnar::DataType.boolean, nullable: false)
+            out_type = encode_type(Arrow::DataType.boolean, nullable: false)
             ScalarFunctionExpression.new(
               fn_ref,
               [FunctionArgument.new(value: encode_expr(expr.expr, schema))],
@@ -3281,7 +3197,7 @@ module Querious
                         expr.case_insensitive? ? "ilike" : "like"
                       end
             fn_ref = intern_function(URI_QUERIOUS_UDFS, fn_name)
-            out_type = encode_type(Columnar::DataType.boolean, nullable: expr.nullable?(schema))
+            out_type = encode_type(Arrow::DataType.boolean, nullable: expr.nullable?(schema))
             ScalarFunctionExpression.new(
               fn_ref,
               [
@@ -3297,7 +3213,7 @@ module Querious
             )
             if expr.negated?
               not_ref = intern_function(URI_BOOLEAN, "not")
-              out_type = encode_type(Columnar::DataType.boolean, nullable: expr.nullable?(schema))
+              out_type = encode_type(Arrow::DataType.boolean, nullable: expr.nullable?(schema))
               ScalarFunctionExpression.new(not_ref, [FunctionArgument.new(value: in_expr)], out_type)
             else
               in_expr
@@ -3307,7 +3223,7 @@ module Querious
           end
         end
 
-        private def encode_binary(expr : BinaryExpr, schema : Columnar::Schema) : Expression
+        private def encode_binary(expr : BinaryExpr, schema : Arrow::Schema) : Expression
           uri, fn_name = case expr.op
                          when .eq?  then {URI_COMPARISON, "equal"}
                          when .neq? then {URI_COMPARISON, "not_equal"}
@@ -3381,7 +3297,7 @@ module Querious
           when .date32?
             LiteralExpression.new(LiteralKind::Date, val.as(Int32))
           when .timestamp?
-            prec = time_unit_to_precision(sv.data_type.time_unit || Columnar::TimeUnit::Nanosecond)
+            prec = time_unit_to_precision(sv.data_type.time_unit || Arrow::TimeUnit::Nanosecond)
             kind = sv.data_type.timezone ? LiteralKind::PrecisionTimestampTZ : LiteralKind::PrecisionTimestamp
             LiteralExpression.new(kind, val.as(Int64), precision: prec)
           else
@@ -3389,13 +3305,13 @@ module Querious
           end
         end
 
-        private def encode_schema(schema : Columnar::Schema) : NamedStruct
+        private def encode_schema(schema : Arrow::Schema) : NamedStruct
           names = schema.fields.map(&.name)
           types = schema.fields.map { |f| encode_type(f.data_type, nullable: f.nullable?) }
           NamedStruct.new(names, types, Nullability::Required)
         end
 
-        private def encode_type(dt : Columnar::DataType, nullable : Bool) : SubstraitType
+        private def encode_type(dt : Arrow::DataType, nullable : Bool) : SubstraitType
           nullability = nullable ? Nullability::Nullable : Nullability::Required
           case dt.kind
           when .boolean?     then SubstraitType.new(TypeTag::Boolean, nullability)
@@ -3409,7 +3325,7 @@ module Querious
           when .binary_view? then SubstraitType.new(TypeTag::Binary, nullability)
           when .date32?      then SubstraitType.new(TypeTag::Date, nullability)
           when .timestamp?
-            prec = time_unit_to_precision(dt.time_unit || Columnar::TimeUnit::Nanosecond)
+            prec = time_unit_to_precision(dt.time_unit || Arrow::TimeUnit::Nanosecond)
             if tz = dt.timezone
               if tz == "UTC"
                 SubstraitType.new(TypeTag::PrecisionTimestampTZ, nullability, precision: prec)
@@ -3436,7 +3352,7 @@ module Querious
             tref = intern_type(URI_QUERIOUS_TYPES, "null")
             SubstraitType.new(TypeTag::UserDefined, Nullability::Nullable, type_reference: tref)
           when .duration?
-            unit = dt.time_unit || Columnar::TimeUnit::Nanosecond
+            unit = dt.time_unit || Arrow::TimeUnit::Nanosecond
             suffix = case unit
                      when .second?      then "s"
                      when .millisecond? then "ms"
@@ -3450,7 +3366,7 @@ module Querious
           end
         end
 
-        private def time_unit_to_precision(unit : Columnar::TimeUnit) : Int32
+        private def time_unit_to_precision(unit : Arrow::TimeUnit) : Int32
           case unit
           when .second?      then 0
           when .millisecond? then 3
@@ -3468,37 +3384,37 @@ module Querious
         def self.get?(name : String) : ScalarUDF?
           case name
           when "like"
-            BlockScalarUDF.new("like", Columnar::DataType.boolean) { |args, pool| eval_like(args, pool, case_insensitive: false) }
+            BlockScalarUDF.new("like", Arrow::DataType.boolean) { |args, pool| eval_like(args, pool, case_insensitive: false) }
           when "ilike"
-            BlockScalarUDF.new("ilike", Columnar::DataType.boolean) { |args, pool| eval_like(args, pool, case_insensitive: true) }
+            BlockScalarUDF.new("ilike", Arrow::DataType.boolean) { |args, pool| eval_like(args, pool, case_insensitive: true) }
           when "contains"
-            BlockScalarUDF.new("contains", Columnar::DataType.boolean) { |args, pool| eval_str_pred(args, pool) { |s, p| s.includes?(p) } }
+            BlockScalarUDF.new("contains", Arrow::DataType.boolean) { |args, pool| eval_str_pred(args, pool) { |s, p| s.includes?(p) } }
           when "starts_with"
-            BlockScalarUDF.new("starts_with", Columnar::DataType.boolean) { |args, pool| eval_str_pred(args, pool) { |s, p| s.starts_with?(p) } }
+            BlockScalarUDF.new("starts_with", Arrow::DataType.boolean) { |args, pool| eval_str_pred(args, pool) { |s, p| s.starts_with?(p) } }
           when "ends_with"
-            BlockScalarUDF.new("ends_with", Columnar::DataType.boolean) { |args, pool| eval_str_pred(args, pool) { |s, p| s.ends_with?(p) } }
+            BlockScalarUDF.new("ends_with", Arrow::DataType.boolean) { |args, pool| eval_str_pred(args, pool) { |s, p| s.ends_with?(p) } }
           when "regexp_like"
-            BlockScalarUDF.new("regexp_like", Columnar::DataType.boolean) { |args, pool| eval_regexp_like(args, pool) }
+            BlockScalarUDF.new("regexp_like", Arrow::DataType.boolean) { |args, pool| eval_regexp_like(args, pool) }
           when "lower"
-            BlockScalarUDF.new("lower", Columnar::DataType.utf8_view) { |args, pool| eval_str_map(args, pool, &.downcase) }
+            BlockScalarUDF.new("lower", Arrow::DataType.utf8_view) { |args, pool| eval_str_map(args, pool, &.downcase) }
           when "upper"
-            BlockScalarUDF.new("upper", Columnar::DataType.utf8_view) { |args, pool| eval_str_map(args, pool, &.upcase) }
+            BlockScalarUDF.new("upper", Arrow::DataType.utf8_view) { |args, pool| eval_str_map(args, pool, &.upcase) }
           when "length", "char_length", "character_length"
-            BlockScalarUDF.new(name, Columnar::DataType.int64) { |args, pool| eval_str_len(args, pool, bytes: false) }
+            BlockScalarUDF.new(name, Arrow::DataType.int64) { |args, pool| eval_str_len(args, pool, bytes: false) }
           when "octet_length"
-            BlockScalarUDF.new("octet_length", Columnar::DataType.int64) { |args, pool| eval_str_len(args, pool, bytes: true) }
+            BlockScalarUDF.new("octet_length", Arrow::DataType.int64) { |args, pool| eval_str_len(args, pool, bytes: true) }
           when "abs"
             DynamicNumericUDF.new("abs") { |v| v.abs }
           when "ceil"
-            BlockScalarUDF.new("ceil", Columnar::DataType.float64) { |args, pool| eval_float_unary(args, pool, &.ceil) }
+            BlockScalarUDF.new("ceil", Arrow::DataType.float64) { |args, pool| eval_float_unary(args, pool, &.ceil) }
           when "floor"
-            BlockScalarUDF.new("floor", Columnar::DataType.float64) { |args, pool| eval_float_unary(args, pool, &.floor) }
+            BlockScalarUDF.new("floor", Arrow::DataType.float64) { |args, pool| eval_float_unary(args, pool, &.floor) }
           when "round"
-            BlockScalarUDF.new("round", Columnar::DataType.float64) { |args, pool| eval_round(args, pool) }
+            BlockScalarUDF.new("round", Arrow::DataType.float64) { |args, pool| eval_round(args, pool) }
           when "exp"
-            BlockScalarUDF.new("exp", Columnar::DataType.float64) { |args, pool| eval_float_unary(args, pool) { |v| Math.exp(v) } }
+            BlockScalarUDF.new("exp", Arrow::DataType.float64) { |args, pool| eval_float_unary(args, pool) { |v| Math.exp(v) } }
           when "mod", "modulus"
-            BlockScalarUDF.new("mod", Columnar::DataType.int64) { |args, pool| eval_mod(args, pool) }
+            BlockScalarUDF.new("mod", Arrow::DataType.int64) { |args, pool| eval_mod(args, pool) }
           when "least"
             DynamicNumericUDF.new("least", variadic_min: true) { |v| v }
           when "greatest"
@@ -3510,43 +3426,43 @@ module Querious
           end
         end
 
-        def self.read_string_at(arr : Columnar::ColumnArray, idx : Int32) : String?
-          col, row = arr.is_a?(Columnar::ConstantArray) ? {arr.value, 0} : {arr, idx}
+        def self.read_string_at(arr : Arrow::ColumnArray, idx : Int32) : String?
+          col, row = arr.is_a?(Arrow::ConstantArray) ? {arr.value, 0} : {arr, idx}
           return nil if col.null?(row)
-          col.as(Columnar::Utf8ViewArray)[row]
+          col.as(Arrow::Utf8ViewArray)[row]
         end
 
-        def self.read_float_at(arr : Columnar::ColumnArray, idx : Int32) : Float64?
-          col, row = arr.is_a?(Columnar::ConstantArray) ? {arr.value, 0} : {arr, idx}
+        def self.read_float_at(arr : Arrow::ColumnArray, idx : Int32) : Float64?
+          col, row = arr.is_a?(Arrow::ConstantArray) ? {arr.value, 0} : {arr, idx}
           return nil if col.null?(row)
           case col
-          when Columnar::Int8Array    then col[row].not_nil!.to_f64
-          when Columnar::Int16Array   then col[row].not_nil!.to_f64
-          when Columnar::Int32Array   then col[row].not_nil!.to_f64
-          when Columnar::Int64Array   then col[row].not_nil!.to_f64
-          when Columnar::UInt8Array   then col[row].not_nil!.to_f64
-          when Columnar::UInt16Array  then col[row].not_nil!.to_f64
-          when Columnar::UInt32Array  then col[row].not_nil!.to_f64
-          when Columnar::UInt64Array  then col[row].not_nil!.to_f64
-          when Columnar::Float32Array then col[row].not_nil!.to_f64
-          when Columnar::Float64Array then col[row].not_nil!
-          else                             raise TypeError.new("Expected numeric array, got #{col.class}")
+          when Arrow::Int8Array    then col[row].not_nil!.to_f64
+          when Arrow::Int16Array   then col[row].not_nil!.to_f64
+          when Arrow::Int32Array   then col[row].not_nil!.to_f64
+          when Arrow::Int64Array   then col[row].not_nil!.to_f64
+          when Arrow::UInt8Array   then col[row].not_nil!.to_f64
+          when Arrow::UInt16Array  then col[row].not_nil!.to_f64
+          when Arrow::UInt32Array  then col[row].not_nil!.to_f64
+          when Arrow::UInt64Array  then col[row].not_nil!.to_f64
+          when Arrow::Float32Array then col[row].not_nil!.to_f64
+          when Arrow::Float64Array then col[row].not_nil!
+          else                          raise TypeError.new("Expected numeric array, got #{col.class}")
           end
         end
 
-        def self.read_int64_at(arr : Columnar::ColumnArray, idx : Int32) : Int64?
-          col, row = arr.is_a?(Columnar::ConstantArray) ? {arr.value, 0} : {arr, idx}
+        def self.read_int64_at(arr : Arrow::ColumnArray, idx : Int32) : Int64?
+          col, row = arr.is_a?(Arrow::ConstantArray) ? {arr.value, 0} : {arr, idx}
           return nil if col.null?(row)
           case col
-          when Columnar::Int8Array   then col[row].not_nil!.to_i64
-          when Columnar::Int16Array  then col[row].not_nil!.to_i64
-          when Columnar::Int32Array  then col[row].not_nil!.to_i64
-          when Columnar::Int64Array  then col[row].not_nil!
-          when Columnar::UInt8Array  then col[row].not_nil!.to_i64
-          when Columnar::UInt16Array then col[row].not_nil!.to_i64
-          when Columnar::UInt32Array then col[row].not_nil!.to_i64
-          when Columnar::UInt64Array then col[row].not_nil!.to_i64!
-          else                            raise TypeError.new("Expected integer array, got #{col.class}")
+          when Arrow::Int8Array   then col[row].not_nil!.to_i64
+          when Arrow::Int16Array  then col[row].not_nil!.to_i64
+          when Arrow::Int32Array  then col[row].not_nil!.to_i64
+          when Arrow::Int64Array  then col[row].not_nil!
+          when Arrow::UInt8Array  then col[row].not_nil!.to_i64
+          when Arrow::UInt16Array then col[row].not_nil!.to_i64
+          when Arrow::UInt32Array then col[row].not_nil!.to_i64
+          when Arrow::UInt64Array then col[row].not_nil!.to_i64!
+          else                         raise TypeError.new("Expected integer array, got #{col.class}")
           end
         end
 
@@ -3577,7 +3493,7 @@ module Querious
           Regex.new(sb.to_s, opts)
         end
 
-        private def self.eval_like(args : Array(Columnar::ColumnArray), pool : Columnar::MemoryPool, case_insensitive : Bool) : Columnar::ColumnArray
+        private def self.eval_like(args : Array(Arrow::ColumnArray), pool : Arrow::MemoryPool, case_insensitive : Bool) : Arrow::ColumnArray
           len = args[0].length
           esc : Char? = if args.size >= 3
             read_string_at(args[2], 0).try(&.chars.first?)
@@ -3586,7 +3502,7 @@ module Querious
           end
           cached_pat : String? = nil
           cached_re : Regex? = nil
-          if args[1].is_a?(Columnar::ConstantArray)
+          if args[1].is_a?(Arrow::ConstantArray)
             if p = read_string_at(args[1], 0)
               cached_pat = p
               cached_re = compile_like_regex(p, case_insensitive, esc)
@@ -3602,27 +3518,27 @@ module Querious
               !re.match(s).nil?
             end
           end
-          Columnar::BooleanArray.from_nullable(result, pool: pool)
+          Arrow::BooleanArray.from_nullable(result, pool: pool)
         end
 
-        private def self.eval_str_pred(args : Array(Columnar::ColumnArray), pool : Columnar::MemoryPool, & : String, String -> Bool) : Columnar::ColumnArray
+        private def self.eval_str_pred(args : Array(Arrow::ColumnArray), pool : Arrow::MemoryPool, & : String, String -> Bool) : Arrow::ColumnArray
           len = args[0].length
           result = Array(Bool?).new(len) do |i|
             s = read_string_at(args[0], i)
             p = read_string_at(args[1], i)
             (s.nil? || p.nil?) ? nil : yield(s, p)
           end
-          Columnar::BooleanArray.from_nullable(result, pool: pool)
+          Arrow::BooleanArray.from_nullable(result, pool: pool)
         end
 
-        private def self.eval_regexp_like(args : Array(Columnar::ColumnArray), pool : Columnar::MemoryPool) : Columnar::ColumnArray
+        private def self.eval_regexp_like(args : Array(Arrow::ColumnArray), pool : Arrow::MemoryPool) : Arrow::ColumnArray
           len = args[0].length
           flags = args.size >= 3 ? (read_string_at(args[2], 0) || "") : ""
           opts = Regex::Options::None
           opts |= Regex::Options::IGNORE_CASE if flags.includes?('i')
           opts |= Regex::Options::MULTILINE if flags.includes?('s')
           cached_re : Regex? = nil
-          if args[1].is_a?(Columnar::ConstantArray)
+          if args[1].is_a?(Arrow::ConstantArray)
             if p = read_string_at(args[1], 0)
               cached_re = Regex.new(p, opts)
             end
@@ -3637,37 +3553,37 @@ module Querious
               !re.match(s).nil?
             end
           end
-          Columnar::BooleanArray.from_nullable(result, pool: pool)
+          Arrow::BooleanArray.from_nullable(result, pool: pool)
         end
 
-        private def self.eval_str_map(args : Array(Columnar::ColumnArray), pool : Columnar::MemoryPool, & : String -> String) : Columnar::ColumnArray
+        private def self.eval_str_map(args : Array(Arrow::ColumnArray), pool : Arrow::MemoryPool, & : String -> String) : Arrow::ColumnArray
           len = args[0].length
           result = Array(String?).new(len) do |i|
             s = read_string_at(args[0], i)
             s.nil? ? nil : yield(s)
           end
-          Columnar::Utf8ViewArray.from_nullable(result, pool: pool)
+          Arrow::Utf8ViewArray.from_nullable(result, pool: pool)
         end
 
-        private def self.eval_str_len(args : Array(Columnar::ColumnArray), pool : Columnar::MemoryPool, bytes : Bool) : Columnar::ColumnArray
+        private def self.eval_str_len(args : Array(Arrow::ColumnArray), pool : Arrow::MemoryPool, bytes : Bool) : Arrow::ColumnArray
           len = args[0].length
           result = Array(Int64?).new(len) do |i|
             s = read_string_at(args[0], i)
             s.nil? ? nil : (bytes ? s.bytesize.to_i64 : s.size.to_i64)
           end
-          Columnar::Int64Array.from_nullable(result, pool: pool)
+          Arrow::Int64Array.from_nullable(result, pool: pool)
         end
 
-        private def self.eval_float_unary(args : Array(Columnar::ColumnArray), pool : Columnar::MemoryPool, & : Float64 -> Float64) : Columnar::ColumnArray
+        private def self.eval_float_unary(args : Array(Arrow::ColumnArray), pool : Arrow::MemoryPool, & : Float64 -> Float64) : Arrow::ColumnArray
           len = args[0].length
           result = Array(Float64?).new(len) do |i|
             v = read_float_at(args[0], i)
             v.nil? ? nil : yield(v)
           end
-          Columnar::Float64Array.from_nullable(result, pool: pool)
+          Arrow::Float64Array.from_nullable(result, pool: pool)
         end
 
-        private def self.eval_round(args : Array(Columnar::ColumnArray), pool : Columnar::MemoryPool) : Columnar::ColumnArray
+        private def self.eval_round(args : Array(Arrow::ColumnArray), pool : Arrow::MemoryPool) : Arrow::ColumnArray
           len = args[0].length
           result = Array(Float64?).new(len) do |i|
             v = read_float_at(args[0], i)
@@ -3680,17 +3596,17 @@ module Querious
               v.round
             end
           end
-          Columnar::Float64Array.from_nullable(result, pool: pool)
+          Arrow::Float64Array.from_nullable(result, pool: pool)
         end
 
-        private def self.eval_mod(args : Array(Columnar::ColumnArray), pool : Columnar::MemoryPool) : Columnar::ColumnArray
+        private def self.eval_mod(args : Array(Arrow::ColumnArray), pool : Arrow::MemoryPool) : Arrow::ColumnArray
           len = args[0].length
           result = Array(Int64?).new(len) do |i|
             a = read_int64_at(args[0], i)
             b = read_int64_at(args[1], i)
             (a.nil? || b.nil? || b == 0_i64) ? nil : (a % b)
           end
-          Columnar::Int64Array.from_nullable(result, pool: pool)
+          Arrow::Int64Array.from_nullable(result, pool: pool)
         end
 
         class DynamicNumericUDF
@@ -3707,14 +3623,14 @@ module Querious
             @fn = block
           end
 
-          def return_type(arg_types : Array(Columnar::DataType)) : Columnar::DataType
-            return Columnar::DataType.float64 if arg_types.empty?
+          def return_type(arg_types : Array(Arrow::DataType)) : Arrow::DataType
+            return Arrow::DataType.float64 if arg_types.empty?
             dt = arg_types[0]
             arg_types[1..].each { |t| dt = TypeCoercion.common_type(dt, t) }
             dt
           end
 
-          def invoke(args : Array(Columnar::ColumnArray), pool : Columnar::MemoryPool) : Columnar::ColumnArray
+          def invoke(args : Array(Arrow::ColumnArray), pool : Arrow::MemoryPool) : Arrow::ColumnArray
             len = args[0].length
             dt = args[0].data_type
             args[1..].each { |a| dt = TypeCoercion.common_type(dt, a.data_type) }
@@ -3737,7 +3653,7 @@ module Querious
                   v.nil? ? nil : v.abs
                 end
               end
-              Columnar::Int64Array.from_nullable(out_i, pool: pool, data_type: dt.kind.int64? ? dt : Columnar::DataType.int64)
+              Arrow::Int64Array.from_nullable(out_i, pool: pool, data_type: dt.kind.int64? ? dt : Arrow::DataType.int64)
             else
               out_f = Array(Float64?).new(len) do |i|
                 if @variadic_min || @variadic_max
@@ -3757,7 +3673,7 @@ module Querious
                   v.nil? ? nil : @fn.call(v)
                 end
               end
-              Columnar::Float64Array.from_nullable(out_f, pool: pool)
+              Arrow::Float64Array.from_nullable(out_f, pool: pool)
             end
           end
         end
@@ -3769,11 +3685,11 @@ module Querious
             "date_bin"
           end
 
-          def return_type(arg_types : Array(Columnar::DataType)) : Columnar::DataType
-            arg_types[1]? || Columnar::DataType.timestamp(Columnar::TimeUnit::Nanosecond)
+          def return_type(arg_types : Array(Arrow::DataType)) : Arrow::DataType
+            arg_types[1]? || Arrow::DataType.timestamp(Arrow::TimeUnit::Nanosecond)
           end
 
-          def invoke(args : Array(Columnar::ColumnArray), pool : Columnar::MemoryPool) : Columnar::ColumnArray
+          def invoke(args : Array(Arrow::ColumnArray), pool : Arrow::MemoryPool) : Arrow::ColumnArray
             len = args[1].length
             out_dt = args[1].data_type
             result = Array(Int64?).new(len) do |i|
@@ -3788,7 +3704,7 @@ module Querious
                 origin + bucket * stride
               end
             end
-            Columnar::Int64Array.from_nullable(result, pool: pool, data_type: out_dt)
+            Arrow::Int64Array.from_nullable(result, pool: pool, data_type: out_dt)
           end
         end
       end
@@ -3977,17 +3893,17 @@ module Querious
           raise Error.new("SetRel requires at least 2 inputs, got #{rel.inputs.size}") if rel.inputs.size < 2
           kind, all = case rel.op
                       when .union_distinct?
-                        {SQL::SetOpKind::Union, false}
+                        {SqlParser::SetOpKind::Union, false}
                       when .union_all?
-                        {SQL::SetOpKind::Union, true}
+                        {SqlParser::SetOpKind::Union, true}
                       when .intersection_primary?, .intersection_multiset?
-                        {SQL::SetOpKind::Intersect, false}
+                        {SqlParser::SetOpKind::Intersect, false}
                       when .intersection_multiset_all?
-                        {SQL::SetOpKind::Intersect, true}
+                        {SqlParser::SetOpKind::Intersect, true}
                       when .minus_primary?, .minus_multiset?
-                        {SQL::SetOpKind::Except, false}
+                        {SqlParser::SetOpKind::Except, false}
                       when .minus_primary_all?, .minus_multiset_all?
-                        {SQL::SetOpKind::Except, true}
+                        {SqlParser::SetOpKind::Except, true}
                       else
                         raise UnsupportedError.new("Unsupported Substrait SetOp #{rel.op}")
                       end
@@ -4062,7 +3978,7 @@ module Querious
           Plan::Projection.new(win_plan, deduplicate_expr_names(selected))
         end
 
-        private def decode_window_function(wf : WindowFunctionExpression, schema : Columnar::Schema) : WindowExpr
+        private def decode_window_function(wf : WindowFunctionExpression, schema : Arrow::Schema) : WindowExpr
           raw_name = lookup_function_name(wf.function_reference)
           base = base_function_name(raw_name)
           args = wf.arguments.compact_map { |a| a.value.try { |v| decode_expr(v, schema) } }
@@ -4093,11 +4009,11 @@ module Querious
             SortExpr.new(decode_expr(sf.expr, schema), asc: asc, nulls_first: nulls_first)
           end
 
-          frame : SQL::SqlWindowFrame? = if wf.bounds_type != WindowBoundsType::Unspecified || wf.lower_bound || wf.upper_bound
-            units = wf.bounds_type.range? ? SQL::WindowFrameUnits::Range : SQL::WindowFrameUnits::Rows
+          frame : SqlParser::SqlWindowFrame? = if wf.bounds_type != WindowBoundsType::Unspecified || wf.lower_bound || wf.upper_bound
+            units = wf.bounds_type.range? ? SqlParser::WindowFrameUnits::Range : SqlParser::WindowFrameUnits::Rows
             sb = decode_window_bound(wf.lower_bound, is_start: true)
             eb = decode_window_bound(wf.upper_bound, is_start: false)
-            SQL::SqlWindowFrame.new(units, sb, eb)
+            SqlParser::SqlWindowFrame.new(units, sb, eb)
           else
             nil
           end
@@ -4105,16 +4021,16 @@ module Querious
           WindowExpr.new(wfunc, args, parts, orders, frame: frame)
         end
 
-        private def decode_window_bound(b : WindowBound?, is_start : Bool) : SQL::WindowFrameBound
+        private def decode_window_bound(b : WindowBound?, is_start : Bool) : SqlParser::WindowFrameBound
           if b.nil?
-            return SQL::WindowFrameBound.new(is_start ? SQL::WindowFrameBoundKind::UnboundedPreceding : SQL::WindowFrameBoundKind::UnboundedFollowing)
+            return SqlParser::WindowFrameBound.new(is_start ? SqlParser::WindowFrameBoundKind::UnboundedPreceding : SqlParser::WindowFrameBoundKind::UnboundedFollowing)
           end
           case b.kind
-          when .preceding?   then SQL::WindowFrameBound.new(SQL::WindowFrameBoundKind::Preceding, b.offset)
-          when .following?   then SQL::WindowFrameBound.new(SQL::WindowFrameBoundKind::Following, b.offset)
-          when .current_row? then SQL::WindowFrameBound.new(SQL::WindowFrameBoundKind::CurrentRow)
+          when .preceding?   then SqlParser::WindowFrameBound.new(SqlParser::WindowFrameBoundKind::Preceding, b.offset)
+          when .following?   then SqlParser::WindowFrameBound.new(SqlParser::WindowFrameBoundKind::Following, b.offset)
+          when .current_row? then SqlParser::WindowFrameBound.new(SqlParser::WindowFrameBoundKind::CurrentRow)
           else
-            SQL::WindowFrameBound.new(is_start ? SQL::WindowFrameBoundKind::UnboundedPreceding : SQL::WindowFrameBoundKind::UnboundedFollowing)
+            SqlParser::WindowFrameBound.new(is_start ? SqlParser::WindowFrameBoundKind::UnboundedPreceding : SqlParser::WindowFrameBoundKind::UnboundedFollowing)
           end
         end
 
@@ -4180,7 +4096,7 @@ module Querious
 
         private def decode_aggregate_function(
           af : AggregateFunction,
-          schema : Columnar::Schema,
+          schema : Arrow::Schema,
           filter : Expression? = nil,
         ) : AggregateExpr
           raw_name = lookup_function_name(af.function_reference)
@@ -4206,7 +4122,7 @@ module Querious
             if is_count_all
               if f = filt_expr
                 one_lit = LiteralExpr.new(ScalarValue.from(1_i64)).as(LogicalExpr)
-                null_lit = LiteralExpr.new(ScalarValue.null(Columnar::DataType.int64)).as(LogicalExpr)
+                null_lit = LiteralExpr.new(ScalarValue.null(Arrow::DataType.int64)).as(LogicalExpr)
                 AggregateExpr.new(AggregateFunc::Count, CaseExpr.new([{f, one_lit}], null_lit))
               else
                 AggregateExpr.new(AggregateFunc::CountAll, nil)
@@ -4343,7 +4259,7 @@ module Querious
           residual << expr
         end
 
-        private def decode_expr(expr : Expression, schema : Columnar::Schema) : LogicalExpr
+        private def decode_expr(expr : Expression, schema : Arrow::Schema) : LogicalExpr
           case expr
           when FieldReferenceExpression
             ColumnExpr.new(schema[expr.field_index].name)
@@ -4378,7 +4294,7 @@ module Querious
           end
         end
 
-        private def decode_scalar_function(expr : ScalarFunctionExpression, schema : Columnar::Schema) : LogicalExpr
+        private def decode_scalar_function(expr : ScalarFunctionExpression, schema : Arrow::Schema) : LogicalExpr
           raw_name = lookup_function_name(expr.function_reference)
           base = base_function_name(raw_name)
           args = Array(LogicalExpr).new(expr.arguments.size)
@@ -4491,30 +4407,30 @@ module Querious
           when .string?, .fixed_char?, .var_char?
             ScalarValue.from(lit.value.as(String))
           when .binary?, .fixed_binary?, .uuid?
-            ScalarValue.new(Columnar::DataType.binary_view, String.new(lit.value.as(Bytes)))
+            ScalarValue.new(Arrow::DataType.binary_view, String.new(lit.value.as(Bytes)))
           when .date?
-            ScalarValue.new(Columnar::DataType.date32, lit.value.as(Int32))
+            ScalarValue.new(Arrow::DataType.date32, lit.value.as(Int32))
           when .time?, .precision_time?
             ScalarValue.from(lit.value.as(Int64))
           when .interval_year_to_month?
             ScalarValue.from(lit.value.as(Int32))
           when .interval_day_to_second?
-            ScalarValue.new(Columnar::DataType.duration(Columnar::TimeUnit::Nanosecond), lit.value.as(Int64))
+            ScalarValue.new(Arrow::DataType.duration(Arrow::TimeUnit::Nanosecond), lit.value.as(Int64))
           when .timestamp?
-            ScalarValue.timestamp(lit.value.as(Int64), Columnar::TimeUnit::Microsecond, nil)
+            ScalarValue.timestamp(lit.value.as(Int64), Arrow::TimeUnit::Microsecond, nil)
           when .timestamp_tz?
-            ScalarValue.timestamp(lit.value.as(Int64), Columnar::TimeUnit::Microsecond, "UTC")
+            ScalarValue.timestamp(lit.value.as(Int64), Arrow::TimeUnit::Microsecond, "UTC")
           when .precision_timestamp?
             ScalarValue.timestamp(lit.value.as(Int64), precision_to_time_unit(lit.precision), nil)
           when .precision_timestamp_tz?
             ScalarValue.timestamp(lit.value.as(Int64), precision_to_time_unit(lit.precision), "UTC")
           when .null?
-            dt = lit.null_type ? decode_type(lit.null_type.not_nil!) : Columnar::DataType.null
+            dt = lit.null_type ? decode_type(lit.null_type.not_nil!) : Arrow::DataType.null
             ScalarValue.null(dt)
           when .empty_list?, .empty_map?
-            ScalarValue.null(Columnar::DataType.null)
+            ScalarValue.null(Arrow::DataType.null)
           when .list?, .map?, .struct?, .interval_compound?
-            ScalarValue.new(Columnar::DataType.binary_view, String.new(lit.value.as(Bytes)))
+            ScalarValue.new(Arrow::DataType.binary_view, String.new(lit.value.as(Bytes)))
           when .user_defined?
             tname = @types[lit.type_reference]? || raise Error.new("Unknown Substrait UserDefined literal type anchor #{lit.type_reference}")
             uval = lit.value.as(UInt64)
@@ -4530,69 +4446,69 @@ module Querious
           end
         end
 
-        private def decode_named_struct(ns : NamedStruct) : Columnar::Schema
+        private def decode_named_struct(ns : NamedStruct) : Arrow::Schema
           fields = ns.names.map_with_index do |name, i|
             st = ns.struct_types[i]
-            Columnar::Field.new(name, decode_type(st), nullable: st.nullable?)
+            Arrow::Field.new(name, decode_type(st), nullable: st.nullable?)
           end
-          Columnar::Schema.new(fields)
+          Arrow::Schema.new(fields)
         end
 
-        private def decode_type(st : SubstraitType) : Columnar::DataType
+        private def decode_type(st : SubstraitType) : Arrow::DataType
           unsigned = unsigned_variation?(st.type_variation_reference)
           case st.tag
           when .boolean?
-            Columnar::DataType.boolean
+            Arrow::DataType.boolean
           when .i8?
-            unsigned ? Columnar::DataType.uint8 : Columnar::DataType.int8
+            unsigned ? Arrow::DataType.uint8 : Arrow::DataType.int8
           when .i16?
-            unsigned ? Columnar::DataType.uint16 : Columnar::DataType.int16
+            unsigned ? Arrow::DataType.uint16 : Arrow::DataType.int16
           when .i32?
-            unsigned ? Columnar::DataType.uint32 : Columnar::DataType.int32
+            unsigned ? Arrow::DataType.uint32 : Arrow::DataType.int32
           when .i64?
-            unsigned ? Columnar::DataType.uint64 : Columnar::DataType.int64
+            unsigned ? Arrow::DataType.uint64 : Arrow::DataType.int64
           when .fp32?
-            Columnar::DataType.float32
+            Arrow::DataType.float32
           when .fp64?, .decimal?
-            Columnar::DataType.float64
+            Arrow::DataType.float64
           when .string?, .fixed_char?, .var_char?
-            Columnar::DataType.utf8_view
+            Arrow::DataType.utf8_view
           when .binary?, .fixed_binary?, .uuid?, .list?, .map?, .struct?
-            Columnar::DataType.binary_view
+            Arrow::DataType.binary_view
           when .date?
-            Columnar::DataType.date32
+            Arrow::DataType.date32
           when .time?, .precision_time?
-            Columnar::DataType.int64
+            Arrow::DataType.int64
           when .interval_year?
-            Columnar::DataType.int32
+            Arrow::DataType.int32
           when .interval_day?, .interval_compound?
-            Columnar::DataType.duration(Columnar::TimeUnit::Nanosecond)
+            Arrow::DataType.duration(Arrow::TimeUnit::Nanosecond)
           when .timestamp?
-            Columnar::DataType.timestamp(Columnar::TimeUnit::Microsecond, nil)
+            Arrow::DataType.timestamp(Arrow::TimeUnit::Microsecond, nil)
           when .timestamp_tz?
-            Columnar::DataType.timestamp(Columnar::TimeUnit::Microsecond, "UTC")
+            Arrow::DataType.timestamp(Arrow::TimeUnit::Microsecond, "UTC")
           when .precision_timestamp?
-            Columnar::DataType.timestamp(precision_to_time_unit(st.precision), nil)
+            Arrow::DataType.timestamp(precision_to_time_unit(st.precision), nil)
           when .precision_timestamp_tz?
-            Columnar::DataType.timestamp(precision_to_time_unit(st.precision), "UTC")
+            Arrow::DataType.timestamp(precision_to_time_unit(st.precision), "UTC")
           when .user_defined?
             tname = @types[st.type_reference]? || raise Error.new("Unknown Substrait UserDefined type anchor #{st.type_reference}")
             case tname
-            when "u8"          then Columnar::DataType.uint8
-            when "u16"         then Columnar::DataType.uint16
-            when "u32"         then Columnar::DataType.uint32
-            when "u64"         then Columnar::DataType.uint64
-            when "null"        then Columnar::DataType.null
-            when "duration_s"  then Columnar::DataType.duration(Columnar::TimeUnit::Second)
-            when "duration_ms" then Columnar::DataType.duration(Columnar::TimeUnit::Millisecond)
-            when "duration_us" then Columnar::DataType.duration(Columnar::TimeUnit::Microsecond)
-            when "duration_ns" then Columnar::DataType.duration(Columnar::TimeUnit::Nanosecond)
+            when "u8"          then Arrow::DataType.uint8
+            when "u16"         then Arrow::DataType.uint16
+            when "u32"         then Arrow::DataType.uint32
+            when "u64"         then Arrow::DataType.uint64
+            when "null"        then Arrow::DataType.null
+            when "duration_s"  then Arrow::DataType.duration(Arrow::TimeUnit::Second)
+            when "duration_ms" then Arrow::DataType.duration(Arrow::TimeUnit::Millisecond)
+            when "duration_us" then Arrow::DataType.duration(Arrow::TimeUnit::Microsecond)
+            when "duration_ns" then Arrow::DataType.duration(Arrow::TimeUnit::Nanosecond)
             else
               if tname.starts_with?("timestamp_tz:")
                 parts = tname.split(':', 3)
                 prec = parts[1].to_i
                 tz = parts[2]
-                Columnar::DataType.timestamp(precision_to_time_unit(prec), tz)
+                Arrow::DataType.timestamp(precision_to_time_unit(prec), tz)
               else
                 raise UnsupportedError.new("Unsupported Substrait UserDefined type #{tname.inspect}")
               end
@@ -4602,12 +4518,12 @@ module Querious
           end
         end
 
-        private def precision_to_time_unit(precision : Int32) : Columnar::TimeUnit
+        private def precision_to_time_unit(precision : Int32) : Arrow::TimeUnit
           case precision
-          when 0 then Columnar::TimeUnit::Second
-          when 3 then Columnar::TimeUnit::Millisecond
-          when 6 then Columnar::TimeUnit::Microsecond
-          else        Columnar::TimeUnit::Nanosecond
+          when 0 then Arrow::TimeUnit::Second
+          when 3 then Arrow::TimeUnit::Millisecond
+          when 6 then Arrow::TimeUnit::Microsecond
+          else        Arrow::TimeUnit::Nanosecond
           end
         end
 

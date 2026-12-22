@@ -1,7 +1,7 @@
 require "./spec_helper"
 
-private def collect_rows_as_strings(batches : Array(Querious::Columnar::RecordBatch)) : {Array(String), Array(Querious::Columnar::DataType), Array(Array(String))}
-  return {[] of String, [] of Querious::Columnar::DataType, [] of Array(String)} if batches.empty?
+private def collect_rows_as_strings(batches : Array(Arrow::RecordBatch)) : {Array(String), Array(Arrow::DataType), Array(Array(String))}
+  return {[] of String, [] of Arrow::DataType, [] of Array(String)} if batches.empty?
   schema = batches[0].schema
   col_names = schema.column_names
   col_types = schema.fields.map(&.data_type)
@@ -13,7 +13,7 @@ private def collect_rows_as_strings(batches : Array(Querious::Columnar::RecordBa
       phys_r = sel ? sel[r].to_i32 : r
       row = Array(String).new(b.column_count) do |c|
         raw_col = b[c]
-        col, idx = if raw_col.is_a?(Querious::Columnar::ConstantArray)
+        col, idx = if raw_col.is_a?(Arrow::ConstantArray)
                      {raw_col.value, 0}
                    else
                      {raw_col, phys_r}
@@ -22,19 +22,19 @@ private def collect_rows_as_strings(batches : Array(Querious::Columnar::RecordBa
           "NULL"
         else
           case col
-          when Querious::Columnar::Int8Array     then col[idx].to_s
-          when Querious::Columnar::Int16Array    then col[idx].to_s
-          when Querious::Columnar::Int32Array    then col[idx].to_s
-          when Querious::Columnar::Int64Array    then col[idx].to_s
-          when Querious::Columnar::UInt8Array    then col[idx].to_s
-          when Querious::Columnar::UInt16Array   then col[idx].to_s
-          when Querious::Columnar::UInt32Array   then col[idx].to_s
-          when Querious::Columnar::UInt64Array   then col[idx].to_s
-          when Querious::Columnar::Float32Array  then sprintf("%.6f", col[idx].not_nil!)
-          when Querious::Columnar::Float64Array  then sprintf("%.6f", col[idx].not_nil!)
-          when Querious::Columnar::BooleanArray  then col[idx].to_s
-          when Querious::Columnar::Utf8ViewArray then col[idx].to_s
-          else                                        raise "Unexpected column array class #{col.class}"
+          when Arrow::Int8Array     then col[idx].to_s
+          when Arrow::Int16Array    then col[idx].to_s
+          when Arrow::Int32Array    then col[idx].to_s
+          when Arrow::Int64Array    then col[idx].to_s
+          when Arrow::UInt8Array    then col[idx].to_s
+          when Arrow::UInt16Array   then col[idx].to_s
+          when Arrow::UInt32Array   then col[idx].to_s
+          when Arrow::UInt64Array   then col[idx].to_s
+          when Arrow::Float32Array  then sprintf("%.6f", col[idx].not_nil!)
+          when Arrow::Float64Array  then sprintf("%.6f", col[idx].not_nil!)
+          when Arrow::BooleanArray  then col[idx].to_s
+          when Arrow::Utf8ViewArray then col[idx].to_s
+          else                           raise "Unexpected column array class #{col.class}"
           end
         end
       end
@@ -65,24 +65,24 @@ private def assert_plans_execute_identically(
 end
 
 describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
-  sales_schema = Querious::Columnar::Schema.new([
-    Querious::Columnar::Field.new("ts", Querious::Columnar::DataType.timestamp, nullable: false),
-    Querious::Columnar::Field.new("region", Querious::Columnar::DataType.utf8_view, nullable: true),
-    Querious::Columnar::Field.new("amount", Querious::Columnar::DataType.float64, nullable: true),
-    Querious::Columnar::Field.new("qty", Querious::Columnar::DataType.int64, nullable: false),
-    Querious::Columnar::Field.new("active", Querious::Columnar::DataType.boolean, nullable: false),
+  sales_schema = Arrow::Schema.new([
+    Arrow::Field.new("ts", Arrow::DataType.timestamp, nullable: false),
+    Arrow::Field.new("region", Arrow::DataType.utf8_view, nullable: true),
+    Arrow::Field.new("amount", Arrow::DataType.float64, nullable: true),
+    Arrow::Field.new("qty", Arrow::DataType.int64, nullable: false),
+    Arrow::Field.new("active", Arrow::DataType.boolean, nullable: false),
   ])
 
   it "round-trips Filter + Projection + Sort + Limit SQL plans with identical execution results" do
     with_checked_pool do |pool|
       session = Querious::Session.new(Querious::RuntimeEnv.new(memory_pool: pool))
-      batch = Querious::Columnar::RecordBatch.new(sales_schema, [
-        Querious::Columnar::Int64Array.from_values([10_i64, 20_i64, 30_i64, 40_i64, 50_i64, 60_i64], pool: pool, data_type: Querious::Columnar::DataType.timestamp),
-        Querious::Columnar::Utf8ViewArray.from_nullable(["east", "west", "east", "north", nil, "south"], pool: pool),
-        Querious::Columnar::Float64Array.from_nullable([15.5, 100.0, 40.0, 25.0, 500.0, 60.0], pool: pool),
-        Querious::Columnar::Int64Array.from_values([2_i64, 1_i64, 3_i64, 4_i64, 1_i64, 2_i64], pool: pool),
-        Querious::Columnar::BooleanArray.from_values([true, true, true, false, true, true], pool: pool),
-      ] of Querious::Columnar::ColumnArray)
+      batch = Arrow::RecordBatch.new(sales_schema, [
+        Arrow::Int64Array.from_values([10_i64, 20_i64, 30_i64, 40_i64, 50_i64, 60_i64], pool: pool, data_type: Arrow::DataType.timestamp),
+        Arrow::Utf8ViewArray.from_nullable(["east", "west", "east", "north", nil, "south"], pool: pool),
+        Arrow::Float64Array.from_nullable([15.5, 100.0, 40.0, 25.0, 500.0, 60.0], pool: pool),
+        Arrow::Int64Array.from_values([2_i64, 1_i64, 3_i64, 4_i64, 1_i64, 2_i64], pool: pool),
+        Arrow::BooleanArray.from_values([true, true, true, false, true, true], pool: pool),
+      ] of Arrow::ColumnArray)
       tbl = session.register_batches("sales", sales_schema, [batch])
 
       begin
@@ -126,10 +126,10 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
           #   3. north (25*4+5 = 105.0)
           #   4. east (15.5*2+5 = 36.0)
           # With OFFSET 1 LIMIT 3: south (125.0), north (105.0), east (36.0)
-          b["region"].as(Querious::Columnar::Utf8ViewArray).to_a.should eq(["south", "north", "east"])
-          b["adjusted_total"].as(Querious::Columnar::Float64Array).to_a.should eq([125.0, 105.0, 36.0])
-          b["extra_qty"].as(Querious::Columnar::Int64Array).to_a.should eq([1_i64, 3_i64, 1_i64])
-          b["bucket"].as(Querious::Columnar::Utf8ViewArray).to_a.should eq(["large", "small", "small"])
+          b["region"].as(Arrow::Utf8ViewArray).to_a.should eq(["south", "north", "east"])
+          b["adjusted_total"].as(Arrow::Float64Array).to_a.should eq([125.0, 105.0, 36.0])
+          b["extra_qty"].as(Arrow::Int64Array).to_a.should eq([1_i64, 3_i64, 1_i64])
+          b["bucket"].as(Arrow::Utf8ViewArray).to_a.should eq(["large", "small", "small"])
         ensure
           out.each(&.release)
         end
@@ -142,13 +142,13 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
   it "round-trips GROUP BY with SUM, COUNT, AVG, MIN, MAX, FIRST, LAST aggregations" do
     with_checked_pool do |pool|
       session = Querious::Session.new(Querious::RuntimeEnv.new(memory_pool: pool))
-      batch = Querious::Columnar::RecordBatch.new(sales_schema, [
-        Querious::Columnar::Int64Array.from_values([1_i64, 2_i64, 3_i64, 4_i64, 5_i64], pool: pool, data_type: Querious::Columnar::DataType.timestamp),
-        Querious::Columnar::Utf8ViewArray.from_nullable(["east", "west", "east", "north", "east"], pool: pool),
-        Querious::Columnar::Float64Array.from_nullable([10.0, 100.0, 40.0, 20.0, nil], pool: pool),
-        Querious::Columnar::Int64Array.from_values([2_i64, 1_i64, 3_i64, 1_i64, 5_i64], pool: pool),
-        Querious::Columnar::BooleanArray.from_values([true, true, true, true, false], pool: pool),
-      ] of Querious::Columnar::ColumnArray)
+      batch = Arrow::RecordBatch.new(sales_schema, [
+        Arrow::Int64Array.from_values([1_i64, 2_i64, 3_i64, 4_i64, 5_i64], pool: pool, data_type: Arrow::DataType.timestamp),
+        Arrow::Utf8ViewArray.from_nullable(["east", "west", "east", "north", "east"], pool: pool),
+        Arrow::Float64Array.from_nullable([10.0, 100.0, 40.0, 20.0, nil], pool: pool),
+        Arrow::Int64Array.from_values([2_i64, 1_i64, 3_i64, 1_i64, 5_i64], pool: pool),
+        Arrow::BooleanArray.from_values([true, true, true, true, false], pool: pool),
+      ] of Arrow::ColumnArray)
       tbl = session.register_batches("sales", sales_schema, [batch])
 
       begin
@@ -178,15 +178,15 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
         out = session.collect(decoded)
         begin
           b = out[0]
-          b["region"].as(Querious::Columnar::Utf8ViewArray).to_a.should eq(["east", "north", "west"])
-          b["total_amount"].as(Querious::Columnar::Float64Array).to_a.should eq([50.0, 20.0, 100.0])
-          b["row_cnt"].as(Querious::Columnar::Int64Array).to_a.should eq([3_i64, 1_i64, 1_i64])
-          b["non_null_amt_cnt"].as(Querious::Columnar::Int64Array).to_a.should eq([2_i64, 1_i64, 1_i64])
-          b["avg_amount"].as(Querious::Columnar::Float64Array).to_a.should eq([25.0, 20.0, 100.0])
-          b["min_amount"].as(Querious::Columnar::Float64Array).to_a.should eq([10.0, 20.0, 100.0])
-          b["max_amount"].as(Querious::Columnar::Float64Array).to_a.should eq([40.0, 20.0, 100.0])
-          b["first_qty"].as(Querious::Columnar::Int64Array).to_a.should eq([2_i64, 1_i64, 1_i64])
-          b["last_qty"].as(Querious::Columnar::Int64Array).to_a.should eq([5_i64, 1_i64, 1_i64])
+          b["region"].as(Arrow::Utf8ViewArray).to_a.should eq(["east", "north", "west"])
+          b["total_amount"].as(Arrow::Float64Array).to_a.should eq([50.0, 20.0, 100.0])
+          b["row_cnt"].as(Arrow::Int64Array).to_a.should eq([3_i64, 1_i64, 1_i64])
+          b["non_null_amt_cnt"].as(Arrow::Int64Array).to_a.should eq([2_i64, 1_i64, 1_i64])
+          b["avg_amount"].as(Arrow::Float64Array).to_a.should eq([25.0, 20.0, 100.0])
+          b["min_amount"].as(Arrow::Float64Array).to_a.should eq([10.0, 20.0, 100.0])
+          b["max_amount"].as(Arrow::Float64Array).to_a.should eq([40.0, 20.0, 100.0])
+          b["first_qty"].as(Arrow::Int64Array).to_a.should eq([2_i64, 1_i64, 1_i64])
+          b["last_qty"].as(Arrow::Int64Array).to_a.should eq([5_i64, 1_i64, 1_i64])
         ensure
           out.each(&.release)
         end
@@ -201,33 +201,33 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
       session = Querious::Session.new(Querious::RuntimeEnv.new(memory_pool: pool))
       session.register_schema("analytics")
 
-      users_schema = Querious::Columnar::Schema.new([
-        Querious::Columnar::Field.new("id", Querious::Columnar::DataType.int64, nullable: false),
-        Querious::Columnar::Field.new("name", Querious::Columnar::DataType.utf8_view, nullable: false),
+      users_schema = Arrow::Schema.new([
+        Arrow::Field.new("id", Arrow::DataType.int64, nullable: false),
+        Arrow::Field.new("name", Arrow::DataType.utf8_view, nullable: false),
       ])
-      orders_schema = Querious::Columnar::Schema.new([
-        Querious::Columnar::Field.new("order_id", Querious::Columnar::DataType.int64, nullable: false),
-        Querious::Columnar::Field.new("user_id", Querious::Columnar::DataType.int64, nullable: false),
-        Querious::Columnar::Field.new("total", Querious::Columnar::DataType.float64, nullable: false),
+      orders_schema = Arrow::Schema.new([
+        Arrow::Field.new("order_id", Arrow::DataType.int64, nullable: false),
+        Arrow::Field.new("user_id", Arrow::DataType.int64, nullable: false),
+        Arrow::Field.new("total", Arrow::DataType.float64, nullable: false),
       ])
-      payments_schema = Querious::Columnar::Schema.new([
-        Querious::Columnar::Field.new("order_id", Querious::Columnar::DataType.int64, nullable: false),
-        Querious::Columnar::Field.new("paid", Querious::Columnar::DataType.boolean, nullable: false),
+      payments_schema = Arrow::Schema.new([
+        Arrow::Field.new("order_id", Arrow::DataType.int64, nullable: false),
+        Arrow::Field.new("paid", Arrow::DataType.boolean, nullable: false),
       ])
 
-      u_batch = Querious::Columnar::RecordBatch.new(users_schema, [
-        Querious::Columnar::Int64Array.from_values([1_i64, 2_i64, 3_i64], pool: pool),
-        Querious::Columnar::Utf8ViewArray.from_values(["alice", "bob", "carol"], pool: pool),
-      ] of Querious::Columnar::ColumnArray)
-      o_batch = Querious::Columnar::RecordBatch.new(orders_schema, [
-        Querious::Columnar::Int64Array.from_values([101_i64, 102_i64, 103_i64], pool: pool),
-        Querious::Columnar::Int64Array.from_values([1_i64, 1_i64, 2_i64], pool: pool),
-        Querious::Columnar::Float64Array.from_values([25.0, 75.0, 50.0], pool: pool),
-      ] of Querious::Columnar::ColumnArray)
-      p_batch = Querious::Columnar::RecordBatch.new(payments_schema, [
-        Querious::Columnar::Int64Array.from_values([101_i64, 103_i64], pool: pool),
-        Querious::Columnar::BooleanArray.from_values([true, false], pool: pool),
-      ] of Querious::Columnar::ColumnArray)
+      u_batch = Arrow::RecordBatch.new(users_schema, [
+        Arrow::Int64Array.from_values([1_i64, 2_i64, 3_i64], pool: pool),
+        Arrow::Utf8ViewArray.from_values(["alice", "bob", "carol"], pool: pool),
+      ] of Arrow::ColumnArray)
+      o_batch = Arrow::RecordBatch.new(orders_schema, [
+        Arrow::Int64Array.from_values([101_i64, 102_i64, 103_i64], pool: pool),
+        Arrow::Int64Array.from_values([1_i64, 1_i64, 2_i64], pool: pool),
+        Arrow::Float64Array.from_values([25.0, 75.0, 50.0], pool: pool),
+      ] of Arrow::ColumnArray)
+      p_batch = Arrow::RecordBatch.new(payments_schema, [
+        Arrow::Int64Array.from_values([101_i64, 103_i64], pool: pool),
+        Arrow::BooleanArray.from_values([true, false], pool: pool),
+      ] of Arrow::ColumnArray)
 
       u_tbl = session.register_batches("analytics.users", users_schema, [u_batch])
       o_tbl = session.register_batches("analytics.orders", orders_schema, [o_batch])
@@ -252,10 +252,10 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
         out = session.collect(decoded)
         begin
           b = out[0]
-          b["order_id"].as(Querious::Columnar::Int64Array).to_a.should eq([101_i64, 102_i64, 103_i64])
-          b["name"].as(Querious::Columnar::Utf8ViewArray).to_a.should eq(["alice", "alice", "bob"])
-          b["total"].as(Querious::Columnar::Float64Array).to_a.should eq([25.0, 75.0, 50.0])
-          b["paid"].as(Querious::Columnar::BooleanArray).to_a.should eq([true, nil, false])
+          b["order_id"].as(Arrow::Int64Array).to_a.should eq([101_i64, 102_i64, 103_i64])
+          b["name"].as(Arrow::Utf8ViewArray).to_a.should eq(["alice", "alice", "bob"])
+          b["total"].as(Arrow::Float64Array).to_a.should eq([25.0, 75.0, 50.0])
+          b["paid"].as(Arrow::BooleanArray).to_a.should eq([true, nil, false])
         ensure
           out.each(&.release)
         end
@@ -286,13 +286,13 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
   it "emits compliant Substrait metadata (Version, SimpleExtensionDeclaration, NamedTable, RelRoot)" do
     with_checked_pool do |pool|
       session = Querious::Session.new(Querious::RuntimeEnv.new(memory_pool: pool))
-      batch = Querious::Columnar::RecordBatch.new(sales_schema, [
-        Querious::Columnar::Int64Array.from_values([1_i64], pool: pool, data_type: Querious::Columnar::DataType.timestamp),
-        Querious::Columnar::Utf8ViewArray.from_nullable(["east"], pool: pool),
-        Querious::Columnar::Float64Array.from_nullable([10.0], pool: pool),
-        Querious::Columnar::Int64Array.from_values([2_i64], pool: pool),
-        Querious::Columnar::BooleanArray.from_values([true], pool: pool),
-      ] of Querious::Columnar::ColumnArray)
+      batch = Arrow::RecordBatch.new(sales_schema, [
+        Arrow::Int64Array.from_values([1_i64], pool: pool, data_type: Arrow::DataType.timestamp),
+        Arrow::Utf8ViewArray.from_nullable(["east"], pool: pool),
+        Arrow::Float64Array.from_nullable([10.0], pool: pool),
+        Arrow::Int64Array.from_values([2_i64], pool: pool),
+        Arrow::BooleanArray.from_values([true], pool: pool),
+      ] of Arrow::ColumnArray)
       tbl = session.register_batches("sales", sales_schema, [batch])
 
       begin
@@ -341,25 +341,25 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
     with_checked_pool do |pool|
       session = Querious::Session.new(Querious::RuntimeEnv.new(memory_pool: pool))
 
-      all_types_schema = Querious::Columnar::Schema.new([
-        Querious::Columnar::Field.new("c_bool", Querious::Columnar::DataType.boolean, nullable: false),
-        Querious::Columnar::Field.new("c_i8", Querious::Columnar::DataType.int8, nullable: true),
-        Querious::Columnar::Field.new("c_i16", Querious::Columnar::DataType.int16, nullable: true),
-        Querious::Columnar::Field.new("c_i32", Querious::Columnar::DataType.int32, nullable: true),
-        Querious::Columnar::Field.new("c_i64", Querious::Columnar::DataType.int64, nullable: false),
-        Querious::Columnar::Field.new("c_u8", Querious::Columnar::DataType.uint8, nullable: true),
-        Querious::Columnar::Field.new("c_u16", Querious::Columnar::DataType.uint16, nullable: true),
-        Querious::Columnar::Field.new("c_u32", Querious::Columnar::DataType.uint32, nullable: true),
-        Querious::Columnar::Field.new("c_u64", Querious::Columnar::DataType.uint64, nullable: true),
-        Querious::Columnar::Field.new("c_f32", Querious::Columnar::DataType.float32, nullable: true),
-        Querious::Columnar::Field.new("c_f64", Querious::Columnar::DataType.float64, nullable: true),
-        Querious::Columnar::Field.new("c_str", Querious::Columnar::DataType.utf8_view, nullable: true),
-        Querious::Columnar::Field.new("c_bin", Querious::Columnar::DataType.binary_view, nullable: true),
-        Querious::Columnar::Field.new("c_date", Querious::Columnar::DataType.date32, nullable: true),
-        Querious::Columnar::Field.new("c_ts_ns", Querious::Columnar::DataType.timestamp(Querious::Columnar::TimeUnit::Nanosecond), nullable: false),
-        Querious::Columnar::Field.new("c_ts_us_utc", Querious::Columnar::DataType.timestamp(Querious::Columnar::TimeUnit::Microsecond, "UTC"), nullable: true),
-        Querious::Columnar::Field.new("c_ts_ms_tz", Querious::Columnar::DataType.timestamp(Querious::Columnar::TimeUnit::Millisecond, "America/New_York"), nullable: true),
-        Querious::Columnar::Field.new("c_null", Querious::Columnar::DataType.null, nullable: true),
+      all_types_schema = Arrow::Schema.new([
+        Arrow::Field.new("c_bool", Arrow::DataType.boolean, nullable: false),
+        Arrow::Field.new("c_i8", Arrow::DataType.int8, nullable: true),
+        Arrow::Field.new("c_i16", Arrow::DataType.int16, nullable: true),
+        Arrow::Field.new("c_i32", Arrow::DataType.int32, nullable: true),
+        Arrow::Field.new("c_i64", Arrow::DataType.int64, nullable: false),
+        Arrow::Field.new("c_u8", Arrow::DataType.uint8, nullable: true),
+        Arrow::Field.new("c_u16", Arrow::DataType.uint16, nullable: true),
+        Arrow::Field.new("c_u32", Arrow::DataType.uint32, nullable: true),
+        Arrow::Field.new("c_u64", Arrow::DataType.uint64, nullable: true),
+        Arrow::Field.new("c_f32", Arrow::DataType.float32, nullable: true),
+        Arrow::Field.new("c_f64", Arrow::DataType.float64, nullable: true),
+        Arrow::Field.new("c_str", Arrow::DataType.utf8_view, nullable: true),
+        Arrow::Field.new("c_bin", Arrow::DataType.binary_view, nullable: true),
+        Arrow::Field.new("c_date", Arrow::DataType.date32, nullable: true),
+        Arrow::Field.new("c_ts_ns", Arrow::DataType.timestamp(Arrow::TimeUnit::Nanosecond), nullable: false),
+        Arrow::Field.new("c_ts_us_utc", Arrow::DataType.timestamp(Arrow::TimeUnit::Microsecond, "UTC"), nullable: true),
+        Arrow::Field.new("c_ts_ms_tz", Arrow::DataType.timestamp(Arrow::TimeUnit::Millisecond, "America/New_York"), nullable: true),
+        Arrow::Field.new("c_null", Arrow::DataType.null, nullable: true),
       ])
 
       empty_plan = Querious::Plan::EmptyRelation.new(all_types_schema)
@@ -368,18 +368,18 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
       decoded_empty.schema.should eq(all_types_schema)
 
       # Verify proto3 oneof default literal edge values: 0, -42, 0.0, false, "", NULL
-      edge_schema = Querious::Columnar::Schema.new([
-        Querious::Columnar::Field.new("i", Querious::Columnar::DataType.int64, nullable: true),
-        Querious::Columnar::Field.new("f", Querious::Columnar::DataType.float64, nullable: true),
-        Querious::Columnar::Field.new("b", Querious::Columnar::DataType.boolean, nullable: false),
-        Querious::Columnar::Field.new("s", Querious::Columnar::DataType.utf8_view, nullable: true),
+      edge_schema = Arrow::Schema.new([
+        Arrow::Field.new("i", Arrow::DataType.int64, nullable: true),
+        Arrow::Field.new("f", Arrow::DataType.float64, nullable: true),
+        Arrow::Field.new("b", Arrow::DataType.boolean, nullable: false),
+        Arrow::Field.new("s", Arrow::DataType.utf8_view, nullable: true),
       ])
-      edge_batch = Querious::Columnar::RecordBatch.new(edge_schema, [
-        Querious::Columnar::Int64Array.from_nullable([0_i64, -42_i64, 10_i64], pool: pool),
-        Querious::Columnar::Float64Array.from_nullable([0.0, -3.5, 2.5], pool: pool),
-        Querious::Columnar::BooleanArray.from_values([false, true, false], pool: pool),
-        Querious::Columnar::Utf8ViewArray.from_nullable(["", "hello", "world"], pool: pool),
-      ] of Querious::Columnar::ColumnArray)
+      edge_batch = Arrow::RecordBatch.new(edge_schema, [
+        Arrow::Int64Array.from_nullable([0_i64, -42_i64, 10_i64], pool: pool),
+        Arrow::Float64Array.from_nullable([0.0, -3.5, 2.5], pool: pool),
+        Arrow::BooleanArray.from_values([false, true, false], pool: pool),
+        Arrow::Utf8ViewArray.from_nullable(["", "hello", "world"], pool: pool),
+      ] of Arrow::ColumnArray)
       edge_tbl = session.register_batches("edges", edge_schema, [edge_batch])
 
       begin
@@ -397,7 +397,7 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
             Querious.lit(0.0).alias("zero_f"),
             Querious.lit(false).alias("false_b"),
             Querious.lit("").alias("empty_s"),
-            Querious.lit(Querious::ScalarValue.null(Querious::Columnar::DataType.int64)).alias("null_i"),
+            Querious.lit(Querious::ScalarValue.null(Arrow::DataType.int64)).alias("null_i"),
           ])
           .build
 
@@ -415,8 +415,8 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
         assert_plans_execute_identically(session, offset_only, oo_decoded)
 
         # Verify ScalarUdfExpr & non-strict CastExpr round-trip
-        session.register_udf("double_i64", returns: Querious::Columnar::DataType.int64) do |args, mem_pool|
-          Querious::Columnar::Kernels.mul_scalar(args[0].as(Querious::Columnar::Int64Array), 2_i64, mem_pool)
+        session.register_udf("double_i64", returns: Arrow::DataType.int64) do |args, mem_pool|
+          Arrow::Kernels.mul_scalar(args[0].as(Arrow::Int64Array), 2_i64, mem_pool)
         end
         udf_plan = session.sql("SELECT double_i64(i) AS doubled, CAST(f AS INT64) AS f_int FROM edges ORDER BY doubled ASC").build
         udf_bytes = Querious::Substrait.to_bytes(udf_plan)
@@ -431,13 +431,13 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
   it "round-trips and mutates Plan.advanced_extensions enhancement (SeqlExtension) and optimizations" do
     with_checked_pool do |pool|
       session = Querious::Session.new(Querious::RuntimeEnv.new(memory_pool: pool))
-      batch = Querious::Columnar::RecordBatch.new(sales_schema, [
-        Querious::Columnar::Int64Array.from_values([10_i64, 20_i64], pool: pool, data_type: Querious::Columnar::DataType.timestamp),
-        Querious::Columnar::Utf8ViewArray.from_nullable(["east", "west"], pool: pool),
-        Querious::Columnar::Float64Array.from_nullable([15.0, 25.0], pool: pool),
-        Querious::Columnar::Int64Array.from_values([1_i64, 2_i64], pool: pool),
-        Querious::Columnar::BooleanArray.from_values([true, false], pool: pool),
-      ] of Querious::Columnar::ColumnArray)
+      batch = Arrow::RecordBatch.new(sales_schema, [
+        Arrow::Int64Array.from_values([10_i64, 20_i64], pool: pool, data_type: Arrow::DataType.timestamp),
+        Arrow::Utf8ViewArray.from_nullable(["east", "west"], pool: pool),
+        Arrow::Float64Array.from_nullable([15.0, 25.0], pool: pool),
+        Arrow::Int64Array.from_values([1_i64, 2_i64], pool: pool),
+        Arrow::BooleanArray.from_values([true, false], pool: pool),
+      ] of Arrow::ColumnArray)
       tbl = session.register_batches("sales", sales_schema, [batch])
 
       begin
@@ -481,29 +481,29 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
   it "decodes DataFusion 54 compound function names, string/pattern functions, SingularOrList, and session UDFs" do
     with_checked_pool do |pool|
       session = Querious::Session.new(Querious::RuntimeEnv.new(memory_pool: pool))
-      spans_schema = Querious::Columnar::Schema.new([
-        Querious::Columnar::Field.new("ts", Querious::Columnar::DataType.timestamp, nullable: false),
-        Querious::Columnar::Field.new("service", Querious::Columnar::DataType.utf8_view, nullable: true),
-        Querious::Columnar::Field.new("op", Querious::Columnar::DataType.utf8_view, nullable: true),
-        Querious::Columnar::Field.new("duration_ns", Querious::Columnar::DataType.int64, nullable: false),
-        Querious::Columnar::Field.new("fallback_svc", Querious::Columnar::DataType.utf8_view, nullable: false),
+      spans_schema = Arrow::Schema.new([
+        Arrow::Field.new("ts", Arrow::DataType.timestamp, nullable: false),
+        Arrow::Field.new("service", Arrow::DataType.utf8_view, nullable: true),
+        Arrow::Field.new("op", Arrow::DataType.utf8_view, nullable: true),
+        Arrow::Field.new("duration_ns", Arrow::DataType.int64, nullable: false),
+        Arrow::Field.new("fallback_svc", Arrow::DataType.utf8_view, nullable: false),
       ])
-      batch = Querious::Columnar::RecordBatch.new(spans_schema, [
-        Querious::Columnar::Int64Array.from_values([100_i64, 200_i64, 300_i64, 400_i64], pool: pool, data_type: Querious::Columnar::DataType.timestamp),
-        Querious::Columnar::Utf8ViewArray.from_nullable(["api-gateway", "auth-service", nil, "api-billing"], pool: pool),
-        Querious::Columnar::Utf8ViewArray.from_nullable(["GET /users", "POST /login", "GET /health", "GET /invoices"], pool: pool),
-        Querious::Columnar::Int64Array.from_values([50_i64, 150_i64, 250_i64, 350_i64], pool: pool),
-        Querious::Columnar::Utf8ViewArray.from_values(["unknown", "unknown", "fallback-svc", "unknown"], pool: pool),
-      ] of Querious::Columnar::ColumnArray)
+      batch = Arrow::RecordBatch.new(spans_schema, [
+        Arrow::Int64Array.from_values([100_i64, 200_i64, 300_i64, 400_i64], pool: pool, data_type: Arrow::DataType.timestamp),
+        Arrow::Utf8ViewArray.from_nullable(["api-gateway", "auth-service", nil, "api-billing"], pool: pool),
+        Arrow::Utf8ViewArray.from_nullable(["GET /users", "POST /login", "GET /health", "GET /invoices"], pool: pool),
+        Arrow::Int64Array.from_values([50_i64, 150_i64, 250_i64, 350_i64], pool: pool),
+        Arrow::Utf8ViewArray.from_values(["unknown", "unknown", "fallback-svc", "unknown"], pool: pool),
+      ] of Arrow::ColumnArray)
       tbl = session.register_batches("spans", spans_schema, [batch])
 
-      session.register_udf("overflow_get_str", returns: Querious::Columnar::DataType.utf8_view) do |args, mem_pool|
-        col = args[0].as(Querious::Columnar::Utf8ViewArray)
+      session.register_udf("overflow_get_str", returns: Arrow::DataType.utf8_view) do |args, mem_pool|
+        col = args[0].as(Arrow::Utf8ViewArray)
         key_raw = args[1]
-        key_arr = key_raw.is_a?(Querious::Columnar::ConstantArray) ? key_raw.value.as(Querious::Columnar::Utf8ViewArray) : key_raw.as(Querious::Columnar::Utf8ViewArray)
+        key_arr = key_raw.is_a?(Arrow::ConstantArray) ? key_raw.value.as(Arrow::Utf8ViewArray) : key_raw.as(Arrow::Utf8ViewArray)
         key = key_arr[0].not_nil!
         out_vals = Array(String?).new(col.length) { |i| col.null?(i) ? nil : "#{key}=#{col[i]}" }
-        Querious::Columnar::Utf8ViewArray.from_nullable(out_vals, pool: mem_pool)
+        Arrow::Utf8ViewArray.from_nullable(out_vals, pool: mem_pool)
       end
 
       begin
@@ -609,9 +609,9 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
           out.size.should eq(1)
           b = out[0]
           b.schema.column_names.should eq(["svc_upper", "attr_val", "svc_non_null"])
-          b["svc_upper"].as(Querious::Columnar::Utf8ViewArray).to_a.should eq(["API-GATEWAY", "API-BILLING"])
-          b["attr_val"].as(Querious::Columnar::Utf8ViewArray).to_a.should eq(["env=api-gateway", "env=api-billing"])
-          b["svc_non_null"].as(Querious::Columnar::Utf8ViewArray).to_a.should eq(["api-gateway", "api-billing"])
+          b["svc_upper"].as(Arrow::Utf8ViewArray).to_a.should eq(["API-GATEWAY", "API-BILLING"])
+          b["attr_val"].as(Arrow::Utf8ViewArray).to_a.should eq(["env=api-gateway", "env=api-billing"])
+          b["svc_non_null"].as(Arrow::Utf8ViewArray).to_a.should eq(["api-gateway", "api-billing"])
         ensure
           out.each(&.release)
         end
@@ -624,25 +624,25 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
   it "decodes PrecisionTimestamp literals, Type::PrecisionTimestamp (33/34 and 37/38), ReadRel best_effort_filter, and FetchRel exprs" do
     with_checked_pool do |pool|
       session = Querious::Session.new(Querious::RuntimeEnv.new(memory_pool: pool))
-      events_schema = Querious::Columnar::Schema.new([
-        Querious::Columnar::Field.new("ts", Querious::Columnar::DataType.timestamp(Querious::Columnar::TimeUnit::Nanosecond), nullable: false),
-        Querious::Columnar::Field.new("status", Querious::Columnar::DataType.int32, nullable: false),
-        Querious::Columnar::Field.new("label", Querious::Columnar::DataType.utf8_view, nullable: false),
+      events_schema = Arrow::Schema.new([
+        Arrow::Field.new("ts", Arrow::DataType.timestamp(Arrow::TimeUnit::Nanosecond), nullable: false),
+        Arrow::Field.new("status", Arrow::DataType.int32, nullable: false),
+        Arrow::Field.new("label", Arrow::DataType.utf8_view, nullable: false),
       ])
-      batch = Querious::Columnar::RecordBatch.new(events_schema, [
-        Querious::Columnar::Int64Array.from_values([1_000_000_000_i64, 2_000_000_000_i64, 3_000_000_000_i64, 4_000_000_000_i64], pool: pool, data_type: Querious::Columnar::DataType.timestamp(Querious::Columnar::TimeUnit::Nanosecond)),
-        Querious::Columnar::Int32Array.from_values([1_i32, 2_i32, 2_i32, 2_i32], pool: pool),
-        Querious::Columnar::Utf8ViewArray.from_values(["ok", "err-1", "err-2", "err-3"], pool: pool),
-      ] of Querious::Columnar::ColumnArray)
+      batch = Arrow::RecordBatch.new(events_schema, [
+        Arrow::Int64Array.from_values([1_000_000_000_i64, 2_000_000_000_i64, 3_000_000_000_i64, 4_000_000_000_i64], pool: pool, data_type: Arrow::DataType.timestamp(Arrow::TimeUnit::Nanosecond)),
+        Arrow::Int32Array.from_values([1_i32, 2_i32, 2_i32, 2_i32], pool: pool),
+        Arrow::Utf8ViewArray.from_values(["ok", "err-1", "err-2", "err-3"], pool: pool),
+      ] of Arrow::ColumnArray)
       tbl = session.register_batches("events", events_schema, [batch])
 
       begin
         # Verify Type::PrecisionTimestamp decoding for official tags 33/34 AND legacy/alt tags 37/38
         [
-          {33, 9, Querious::Columnar::TimeUnit::Nanosecond, nil},
-          {34, 6, Querious::Columnar::TimeUnit::Microsecond, "UTC"},
-          {37, 9, Querious::Columnar::TimeUnit::Nanosecond, nil},
-          {38, 3, Querious::Columnar::TimeUnit::Millisecond, "UTC"},
+          {33, 9, Arrow::TimeUnit::Nanosecond, nil},
+          {34, 6, Arrow::TimeUnit::Microsecond, "UTC"},
+          {37, 9, Arrow::TimeUnit::Nanosecond, nil},
+          {38, 3, Arrow::TimeUnit::Millisecond, "UTC"},
         ].each do |field_num, prec, expected_unit, expected_tz|
           sub = Querious::Substrait::ProtoWriter.new
           sub.write_int32_field(1, prec)
@@ -659,7 +659,7 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
           er = Querious::Substrait::ReadRel.new(base_schema: ns, virtual_table: true)
           pm = Querious::Substrait::SubstraitPlan.new(relations: [Querious::Substrait::PlanRel.new(rel: er)])
           lp = Querious::Substrait.from_bytes(pm.to_protobuf, session)
-          lp.schema[0].data_type.should eq(Querious::Columnar::DataType.timestamp(expected_unit, expected_tz))
+          lp.schema[0].data_type.should eq(Arrow::DataType.timestamp(expected_unit, expected_tz))
         end
 
         # Verify DataFusion unsigned type variation (=1) & complex base_schema types (Map, List, VarChar, Decimal)
@@ -679,11 +679,11 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
         complex_read = Querious::Substrait::ReadRel.new(base_schema: complex_ns, virtual_table: true)
         complex_pm = Querious::Substrait::SubstraitPlan.new(relations: [Querious::Substrait::PlanRel.new(rel: complex_read)])
         complex_lp = Querious::Substrait.from_bytes(complex_pm.to_protobuf, session)
-        complex_lp.schema[0].data_type.should eq(Querious::Columnar::DataType.uint8)
-        complex_lp.schema[1].data_type.should eq(Querious::Columnar::DataType.utf8_view)
-        complex_lp.schema[2].data_type.should eq(Querious::Columnar::DataType.float64)
-        complex_lp.schema[3].data_type.should eq(Querious::Columnar::DataType.binary_view)
-        complex_lp.schema[4].data_type.should eq(Querious::Columnar::DataType.binary_view)
+        complex_lp.schema[0].data_type.should eq(Arrow::DataType.uint8)
+        complex_lp.schema[1].data_type.should eq(Arrow::DataType.utf8_view)
+        complex_lp.schema[2].data_type.should eq(Arrow::DataType.float64)
+        complex_lp.schema[3].data_type.should eq(Arrow::DataType.binary_view)
+        complex_lp.schema[4].data_type.should eq(Arrow::DataType.binary_view)
 
         # Verify PrecisionTimestamp (ns) literal in ReadRel.best_effort_filter + ReadRel.filter
         # + FetchRel using Substrait 0.63 offset_expr (field 5) & count_expr (field 6)
@@ -753,8 +753,8 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
           col_names, col_types, rows = collect_rows_as_strings(batches)
           col_names.should eq(["error_label", "event_ts"])
           col_types.should eq([
-            Querious::Columnar::DataType.utf8_view,
-            Querious::Columnar::DataType.timestamp(Querious::Columnar::TimeUnit::Nanosecond),
+            Arrow::DataType.utf8_view,
+            Arrow::DataType.timestamp(Arrow::TimeUnit::Nanosecond),
           ])
           # Qualifying rows: err-1 (2s), err-2 (3s), err-3 (4s); OFFSET 1 LIMIT 1 -> err-2 (3s)
           rows.should eq([["err-2", "3000000000"]])
@@ -770,13 +770,13 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
   it "decodes Substrait v0.50+ AggregateRel with grouping_expressions + expression_references, filtered measures, and RelRoot names" do
     with_checked_pool do |pool|
       session = Querious::Session.new(Querious::RuntimeEnv.new(memory_pool: pool))
-      batch = Querious::Columnar::RecordBatch.new(sales_schema, [
-        Querious::Columnar::Int64Array.from_values([1_i64, 2_i64, 3_i64, 4_i64], pool: pool, data_type: Querious::Columnar::DataType.timestamp),
-        Querious::Columnar::Utf8ViewArray.from_nullable(["east", "west", "east", "west"], pool: pool),
-        Querious::Columnar::Float64Array.from_nullable([10.0, 100.0, 30.0, 200.0], pool: pool),
-        Querious::Columnar::Int64Array.from_values([2_i64, 1_i64, 4_i64, 3_i64], pool: pool),
-        Querious::Columnar::BooleanArray.from_values([true, false, false, true], pool: pool),
-      ] of Querious::Columnar::ColumnArray)
+      batch = Arrow::RecordBatch.new(sales_schema, [
+        Arrow::Int64Array.from_values([1_i64, 2_i64, 3_i64, 4_i64], pool: pool, data_type: Arrow::DataType.timestamp),
+        Arrow::Utf8ViewArray.from_nullable(["east", "west", "east", "west"], pool: pool),
+        Arrow::Float64Array.from_nullable([10.0, 100.0, 30.0, 200.0], pool: pool),
+        Arrow::Int64Array.from_values([2_i64, 1_i64, 4_i64, 3_i64], pool: pool),
+        Arrow::BooleanArray.from_values([true, false, false, true], pool: pool),
+      ] of Arrow::ColumnArray)
       tbl = session.register_batches("sales", sales_schema, [batch])
 
       begin
@@ -855,10 +855,10 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
           out.size.should eq(1)
           b = out[0]
           b.schema.column_names.should eq(["region", "active_qty", "total_rows", "p95_amt"])
-          b["region"].as(Querious::Columnar::Utf8ViewArray).to_a.should eq(["east", "west"])
-          b["active_qty"].as(Querious::Columnar::Int64Array).to_a.should eq([2_i64, 3_i64])
-          b["total_rows"].as(Querious::Columnar::Int64Array).to_a.should eq([2_i64, 2_i64])
-          b["p95_amt"].as(Querious::Columnar::Float64Array).to_a.should eq([29.0, 195.0])
+          b["region"].as(Arrow::Utf8ViewArray).to_a.should eq(["east", "west"])
+          b["active_qty"].as(Arrow::Int64Array).to_a.should eq([2_i64, 3_i64])
+          b["total_rows"].as(Arrow::Int64Array).to_a.should eq([2_i64, 2_i64])
+          b["p95_amt"].as(Arrow::Float64Array).to_a.should eq([29.0, 195.0])
         ensure
           out.each(&.release)
         end
@@ -930,18 +930,18 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
   it "round-trips SetOp (UNION, UNION ALL, INTERSECT, INTERSECT ALL, EXCEPT, EXCEPT ALL) via SetRel" do
     with_checked_pool do |pool|
       session = Querious::Session.new(Querious::RuntimeEnv.new(memory_pool: pool))
-      item_schema = Querious::Columnar::Schema.new([
-        Querious::Columnar::Field.new("k", Querious::Columnar::DataType.utf8_view, nullable: false),
-        Querious::Columnar::Field.new("v", Querious::Columnar::DataType.int64, nullable: false),
+      item_schema = Arrow::Schema.new([
+        Arrow::Field.new("k", Arrow::DataType.utf8_view, nullable: false),
+        Arrow::Field.new("v", Arrow::DataType.int64, nullable: false),
       ])
-      b_left = Querious::Columnar::RecordBatch.new(item_schema, [
-        Querious::Columnar::Utf8ViewArray.from_values(["a", "b", "b", "c"], pool: pool),
-        Querious::Columnar::Int64Array.from_values([1_i64, 2_i64, 2_i64, 3_i64], pool: pool),
-      ] of Querious::Columnar::ColumnArray)
-      b_right = Querious::Columnar::RecordBatch.new(item_schema, [
-        Querious::Columnar::Utf8ViewArray.from_values(["b", "b", "d"], pool: pool),
-        Querious::Columnar::Int64Array.from_values([2_i64, 2_i64, 4_i64], pool: pool),
-      ] of Querious::Columnar::ColumnArray)
+      b_left = Arrow::RecordBatch.new(item_schema, [
+        Arrow::Utf8ViewArray.from_values(["a", "b", "b", "c"], pool: pool),
+        Arrow::Int64Array.from_values([1_i64, 2_i64, 2_i64, 3_i64], pool: pool),
+      ] of Arrow::ColumnArray)
+      b_right = Arrow::RecordBatch.new(item_schema, [
+        Arrow::Utf8ViewArray.from_values(["b", "b", "d"], pool: pool),
+        Arrow::Int64Array.from_values([2_i64, 2_i64, 4_i64], pool: pool),
+      ] of Arrow::ColumnArray)
       t_left = session.register_batches("left_items", item_schema, [b_left])
       t_right = session.register_batches("right_items", item_schema, [b_right])
 
@@ -978,18 +978,18 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
   it "round-trips CROSS JOIN via CrossRel and SELECT DISTINCT via zero-measure AggregateRel" do
     with_checked_pool do |pool|
       session = Querious::Session.new(Querious::RuntimeEnv.new(memory_pool: pool))
-      s1 = Querious::Columnar::Schema.new([
-        Querious::Columnar::Field.new("a", Querious::Columnar::DataType.utf8_view, nullable: false),
+      s1 = Arrow::Schema.new([
+        Arrow::Field.new("a", Arrow::DataType.utf8_view, nullable: false),
       ])
-      s2 = Querious::Columnar::Schema.new([
-        Querious::Columnar::Field.new("b", Querious::Columnar::DataType.int64, nullable: false),
+      s2 = Arrow::Schema.new([
+        Arrow::Field.new("b", Arrow::DataType.int64, nullable: false),
       ])
-      b1 = Querious::Columnar::RecordBatch.new(s1, [
-        Querious::Columnar::Utf8ViewArray.from_values(["x", "y", "x"], pool: pool),
-      ] of Querious::Columnar::ColumnArray)
-      b2 = Querious::Columnar::RecordBatch.new(s2, [
-        Querious::Columnar::Int64Array.from_values([1_i64, 2_i64], pool: pool),
-      ] of Querious::Columnar::ColumnArray)
+      b1 = Arrow::RecordBatch.new(s1, [
+        Arrow::Utf8ViewArray.from_values(["x", "y", "x"], pool: pool),
+      ] of Arrow::ColumnArray)
+      b2 = Arrow::RecordBatch.new(s2, [
+        Arrow::Int64Array.from_values([1_i64, 2_i64], pool: pool),
+      ] of Arrow::ColumnArray)
       t1 = session.register_batches("lhs", s1, [b1])
       t2 = session.register_batches("rhs", s2, [b2])
 
@@ -1024,13 +1024,13 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
   it "round-trips Window functions (ROW_NUMBER, RANK, SUM/MIN/MAX with ROWS/RANGE frames, LAG/LEAD defaults)" do
     with_checked_pool do |pool|
       session = Querious::Session.new(Querious::RuntimeEnv.new(memory_pool: pool))
-      batch = Querious::Columnar::RecordBatch.new(sales_schema, [
-        Querious::Columnar::Int64Array.from_values([1_i64, 2_i64, 3_i64, 4_i64, 5_i64], pool: pool, data_type: Querious::Columnar::DataType.timestamp),
-        Querious::Columnar::Utf8ViewArray.from_nullable(["east", "east", "east", "west", "west"], pool: pool),
-        Querious::Columnar::Float64Array.from_nullable([10.0, 20.0, 50.0, 5.0, 15.0], pool: pool),
-        Querious::Columnar::Int64Array.from_values([1_i64, 2_i64, 3_i64, 1_i64, 2_i64], pool: pool),
-        Querious::Columnar::BooleanArray.from_values([true, true, true, true, true], pool: pool),
-      ] of Querious::Columnar::ColumnArray)
+      batch = Arrow::RecordBatch.new(sales_schema, [
+        Arrow::Int64Array.from_values([1_i64, 2_i64, 3_i64, 4_i64, 5_i64], pool: pool, data_type: Arrow::DataType.timestamp),
+        Arrow::Utf8ViewArray.from_nullable(["east", "east", "east", "west", "west"], pool: pool),
+        Arrow::Float64Array.from_nullable([10.0, 20.0, 50.0, 5.0, 15.0], pool: pool),
+        Arrow::Int64Array.from_values([1_i64, 2_i64, 3_i64, 1_i64, 2_i64], pool: pool),
+        Arrow::BooleanArray.from_values([true, true, true, true, true], pool: pool),
+      ] of Arrow::ColumnArray)
       tbl = session.register_batches("sales", sales_schema, [batch])
 
       begin
@@ -1084,13 +1084,13 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
   it "round-trips SELECT without FROM, LIKE/ILIKE, IN lists, and statistical/sketch aggregates" do
     with_checked_pool do |pool|
       session = Querious::Session.new(Querious::RuntimeEnv.new(memory_pool: pool))
-      batch = Querious::Columnar::RecordBatch.new(sales_schema, [
-        Querious::Columnar::Int64Array.from_values([1_i64, 2_i64, 3_i64, 4_i64, 5_i64], pool: pool, data_type: Querious::Columnar::DataType.timestamp),
-        Querious::Columnar::Utf8ViewArray.from_nullable(["us-east", "us-west", "eu-west", "us-east", "ap-south"], pool: pool),
-        Querious::Columnar::Float64Array.from_nullable([10.0, 20.0, 30.0, 40.0, 50.0], pool: pool),
-        Querious::Columnar::Int64Array.from_values([1_i64, 2_i64, 1_i64, 3_i64, 2_i64], pool: pool),
-        Querious::Columnar::BooleanArray.from_values([true, true, true, true, true], pool: pool),
-      ] of Querious::Columnar::ColumnArray)
+      batch = Arrow::RecordBatch.new(sales_schema, [
+        Arrow::Int64Array.from_values([1_i64, 2_i64, 3_i64, 4_i64, 5_i64], pool: pool, data_type: Arrow::DataType.timestamp),
+        Arrow::Utf8ViewArray.from_nullable(["us-east", "us-west", "eu-west", "us-east", "ap-south"], pool: pool),
+        Arrow::Float64Array.from_nullable([10.0, 20.0, 30.0, 40.0, 50.0], pool: pool),
+        Arrow::Int64Array.from_values([1_i64, 2_i64, 1_i64, 3_i64, 2_i64], pool: pool),
+        Arrow::BooleanArray.from_values([true, true, true, true, true], pool: pool),
+      ] of Arrow::ColumnArray)
       tbl = session.register_batches("sales", sales_schema, [batch])
 
       begin

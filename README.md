@@ -4,7 +4,7 @@ Pure-Crystal Substrait Protobuf `LogicalPlan` serializer and deserializer for Qu
 
 ## Features
 
-- **Spec-compliant Substrait Protobuf v3 codec:** Encodes and decodes official `Plan`, `PlanRel`, `RelRoot`, `Version` (`0.63.0`), and `SimpleExtensionURI` / `ExtensionFunction` declarations via `querious-proto`.
+- **Spec-compliant Substrait Protobuf v3 codec:** Encodes and decodes official `Plan`, `PlanRel`, `RelRoot`, `Version` (`0.63.0`), and `SimpleExtensionURI` / `ExtensionFunction` declarations via `protobuf` (`Qard/protobuf.cr`).
 - **Rich relational operator coverage:** Round-trips `ReadRel` (named tables & schemas), `FilterRel`, `ProjectRel`, `AggregateRel`, `JoinRel`, `SortRel`, `FetchRel` (limit/offset), and scalar/aggregate expressions.
 - **Extension function & UDF bridging:** Maps Querious scalar/aggregate functions and custom UDFs (including dynamic numeric functions and `date_bin`) to Substrait extension anchors.
 - **Simple top-level API:** Convert any `Querious::LogicalPlan` or `LogicalPlanBuilder` to/from Substrait wire bytes with `Querious::Substrait.to_bytes` and `Querious::Substrait.from_bytes`.
