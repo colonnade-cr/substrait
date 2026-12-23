@@ -76,7 +76,7 @@ def collect_rows(batches : Array(Arrow::RecordBatch)) : {Array(String), Array(Ar
           when Arrow::Float64Array  then sprintf("%.2f", col[idx].not_nil!)
           when Arrow::BooleanArray  then col[idx].to_s
           when Arrow::Utf8ViewArray then col[idx].to_s
-          else                                        raise "Unexpected column array #{col.class}"
+          else                           raise "Unexpected column array #{col.class}"
           end
         end
       end
