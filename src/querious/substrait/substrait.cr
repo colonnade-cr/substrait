@@ -11,6 +11,18 @@ module Querious
   # - `substrait/algebra.proto` (`RelRoot`, `Rel`, `RelCommon`, `ReadRel`, `FilterRel`,
   #   `ProjectRel`, `AggregateRel`, `JoinRel`, `SortRel`, `FetchRel`, `Expression`,
   #   `AggregateFunction`, `SortField`, `MaskExpression`)
+  #
+  # ```
+  # require "querious-substrait"
+  #
+  # session = Querious::Session.new
+  # plan = session.sql("SELECT 1 + 2 AS answer")
+  #
+  # wire_bytes = Querious::Substrait.to_bytes(plan)
+  # restored = Querious::Substrait.from_bytes(wire_bytes, session)
+  # batches = session.collect(restored)
+  # batches.each(&.release)
+  # ```
   module Substrait
     SPEC_MAJOR =  0_u32
     SPEC_MINOR = 63_u32
@@ -71,6 +83,7 @@ module Querious
 
     SINGLE_INT32_ARRAYS = StaticArray(Array(Int32), 16).new { |i| [i] }
 
+    # Substrait specification version metadata embedded in `substrait.Plan`.
     struct Version
       getter major_number : UInt32
       getter minor_number : UInt32
@@ -123,6 +136,7 @@ module Querious
       end
     end
 
+    # Maps a numeric `extension_uri_anchor` to a Substrait extension YAML URI.
     struct SimpleExtensionURI
       getter extension_uri_anchor : UInt32
       getter uri : String
@@ -157,6 +171,7 @@ module Querious
       end
     end
 
+    # Extension declaration binding a custom Substrait type name to an integer anchor.
     struct ExtensionType
       getter extension_uri_reference : UInt32
       getter type_anchor : UInt32
@@ -195,6 +210,7 @@ module Querious
       end
     end
 
+    # Extension declaration binding a Substrait type variation name to an integer anchor.
     struct ExtensionTypeVariation
       getter extension_uri_reference : UInt32
       getter type_variation_anchor : UInt32
@@ -233,6 +249,7 @@ module Querious
       end
     end
 
+    # Extension declaration binding a Substrait scalar/aggregate/window function name to an anchor.
     struct ExtensionFunction
       getter extension_uri_reference : UInt32
       getter function_anchor : UInt32
@@ -2547,6 +2564,7 @@ module Querious
       end
     end
 
+    # Top-level relation root pairing the output `Rel` tree with final column `names`.
     struct RelRoot
       getter input : Rel
       getter names : Array(String)
@@ -2584,6 +2602,7 @@ module Querious
       end
     end
 
+    # Plan-level relation entry wrapping either a bare `Rel` or a named `RelRoot`.
     struct PlanRel
       getter rel : Rel?
       getter root : RelRoot?
@@ -2622,6 +2641,9 @@ module Querious
     end
 
     # Structured inspectable representation of `substrait.Plan`.
+    #
+    # Can be produced from any `Querious::LogicalPlan` via `Substrait.to_plan_message`,
+    # serialized with `#to_protobuf`, and parsed back with `SubstraitPlan.from_protobuf`.
     class SubstraitPlan
       getter version : Version
       getter extension_uris : Array(SimpleExtensionURI)
@@ -2671,10 +2693,12 @@ module Querious
         end
       end
 
+      # Lists all extension function names declared in this plan.
       def function_names : Array(String)
         @extensions.compact_map { |ext| ext.extension_function.try(&.name) }
       end
 
+      # Lists all custom extension type names declared in this plan.
       def type_names : Array(String)
         @extensions.compact_map { |ext| ext.extension_type.try(&.name) }
       end
@@ -2702,10 +2726,12 @@ module Querious
         w.write_message(6) { @version.encode_to(w) }
       end
 
+      # Encodes this `SubstraitPlan` into Substrait Protobuf v3 wire bytes.
       def to_protobuf : Bytes
         ::Protobuf.encode_fast { |w| encode_to(w) }
       end
 
+      # Decodes Substrait Protobuf v3 wire bytes into an inspectable `SubstraitPlan`.
       def self.from_protobuf(bytes : Bytes) : SubstraitPlan
         version = Version.new(0_u32, 0_u32, 0_u32, "", "")
         uris : Array(SimpleExtensionURI)? = nil
@@ -2755,9 +2781,8 @@ module Querious
       end
     end
 
-    # ------------------------------------------------------------------
-    # Querious <-> Substrait Plan Codec
-    # ------------------------------------------------------------------
+    # Bidirectional converter between `Querious::LogicalPlan` trees and
+    # Substrait Protobuf v3 `SubstraitPlan` messages / wire bytes.
     class Codec
       # Encodes a `LogicalPlan` into an inspectable `SubstraitPlan`.
       def self.to_plan_message(plan : LogicalPlan) : SubstraitPlan
@@ -4556,22 +4581,28 @@ module Querious
     # Clean Public Module-Level API
     # ------------------------------------------------------------------
 
+    # Converts a `Querious::LogicalPlan` into an inspectable `SubstraitPlan` message.
     def self.to_plan_message(plan : LogicalPlan) : SubstraitPlan
       Codec.to_plan_message(plan)
     end
 
+    # Builds `builder` and converts its `LogicalPlan` into a `SubstraitPlan` message.
     def self.to_plan_message(builder : LogicalPlanBuilder) : SubstraitPlan
       Codec.to_plan_message(builder.build)
     end
 
+    # Serializes a `Querious::LogicalPlan` into Substrait Protobuf wire bytes.
     def self.to_bytes(plan : LogicalPlan) : Bytes
       Codec.encode(plan)
     end
 
+    # Builds `builder` and serializes its `LogicalPlan` into Substrait Protobuf wire bytes.
     def self.to_bytes(builder : LogicalPlanBuilder) : Bytes
       Codec.encode(builder.build)
     end
 
+    # Deserializes Substrait Protobuf wire bytes into a `Querious::LogicalPlan`
+    # resolved against tables and UDFs registered on `session`.
     def self.from_bytes(bytes : Bytes, session : Session) : LogicalPlan
       Codec.decode(bytes, session)
     end

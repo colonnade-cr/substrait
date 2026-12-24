@@ -4,10 +4,10 @@ Pure-Crystal Substrait Protobuf `LogicalPlan` serializer and deserializer for Qu
 
 ## Features
 
-- **Spec-compliant Substrait Protobuf v3 codec:** Encodes and decodes official `Plan`, `PlanRel`, `RelRoot`, `Version` (`0.63.0`), and `SimpleExtensionURI` / `ExtensionFunction` declarations via `protobuf` (`Qard/protobuf.cr`).
-- **Rich relational operator coverage:** Round-trips `ReadRel` (named tables & schemas), `FilterRel`, `ProjectRel`, `AggregateRel`, `JoinRel`, `SortRel`, `FetchRel` (limit/offset), and scalar/aggregate expressions.
-- **Extension function & UDF bridging:** Maps Querious scalar/aggregate functions and custom UDFs (including dynamic numeric functions and `date_bin`) to Substrait extension anchors.
-- **Simple top-level API:** Convert any `Querious::LogicalPlan` or `LogicalPlanBuilder` to/from Substrait wire bytes with `Querious::Substrait.to_bytes` and `Querious::Substrait.from_bytes`.
+- **Spec-compliant Substrait Protobuf v3 codec:** Encodes and decodes official `SubstraitPlan` (`substrait.Plan`), `PlanRel`, `RelRoot`, `Version` (`0.63.0`), `SimpleExtensionURI`, and `SimpleExtensionDeclaration` (`ExtensionFunction`, `ExtensionType`, `ExtensionTypeVariation`) via [`Qard/protobuf.cr`](https://github.com/Qard/protobuf.cr).
+- **Rich relational operator coverage:** Round-trips `ReadRel` (named tables & schemas), `FilterRel`, `ProjectRel`, `AggregateRel`, `JoinRel`, `SortRel`, `FetchRel` (limit/offset), `SetRel`, and scalar/aggregate/window expressions.
+- **Extension function & UDF bridging:** Maps Querious scalar/aggregate/window functions and custom UDFs (including dynamic numeric functions and `date_bin`) to Substrait extension anchors.
+- **Clean top-level API:** Convert any `Querious::LogicalPlan` or `Querious::LogicalPlanBuilder` to/from Substrait wire bytes or structured `SubstraitPlan` messages via `Querious::Substrait.to_bytes`, `Querious::Substrait.from_bytes`, and `Querious::Substrait.to_plan_message`.
 
 ## Installation
 
@@ -45,3 +45,7 @@ crystal spec
 crystal spec -Dexecution_context
 crystal run --release -Dexecution_context bench/benchmark.cr
 ```
+
+## License
+
+MIT — see [LICENSE](LICENSE).
