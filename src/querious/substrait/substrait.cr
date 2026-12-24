@@ -24,23 +24,47 @@ module Querious
   # batches.each(&.release)
   # ```
   module Substrait
-    SPEC_MAJOR =  0_u32
-    SPEC_MINOR = 63_u32
-    SPEC_PATCH =  0_u32
-    PRODUCER   = "querious-0.1.0"
+    # Substrait specification major version emitted in serialized `Version` headers.
+    SPEC_MAJOR = 0_u32
 
-    URI_COMPARISON     = "https://github.com/substrait-io/substrait/blob/main/extensions/functions_comparison.yaml"
-    URI_BOOLEAN        = "https://github.com/substrait-io/substrait/blob/main/extensions/functions_boolean.yaml"
-    URI_ARITHMETIC     = "https://github.com/substrait-io/substrait/blob/main/extensions/functions_arithmetic.yaml"
+    # Substrait specification minor version emitted in serialized `Version` headers.
+    SPEC_MINOR = 63_u32
+
+    # Substrait specification patch version emitted in serialized `Version` headers.
+    SPEC_PATCH = 0_u32
+
+    # Default producer identifier string written to `Version#producer`.
+    PRODUCER = "querious-0.1.0"
+
+    # Official Substrait extension YAML URI for comparison scalar functions (e.g., `equal`, `lt`, `is_null`).
+    URI_COMPARISON = "https://github.com/substrait-io/substrait/blob/main/extensions/functions_comparison.yaml"
+
+    # Official Substrait extension YAML URI for boolean scalar functions (`and`, `or`, `not`).
+    URI_BOOLEAN = "https://github.com/substrait-io/substrait/blob/main/extensions/functions_boolean.yaml"
+
+    # Official Substrait extension YAML URI for arithmetic scalar functions (`add`, `subtract`, `multiply`, `divide`).
+    URI_ARITHMETIC = "https://github.com/substrait-io/substrait/blob/main/extensions/functions_arithmetic.yaml"
+
+    # Official Substrait extension YAML URI for arithmetic aggregate functions (`sum`, `avg`, `percentile_cont`, `std_dev_pop`).
     URI_AGG_ARITHMETIC = "https://github.com/substrait-io/substrait/blob/main/extensions/functions_aggregate_arithmetic.yaml"
-    URI_AGG_GENERIC    = "https://github.com/substrait-io/substrait/blob/main/extensions/functions_aggregate_generic.yaml"
-    URI_WINDOW_FNS     = "https://github.com/substrait-io/substrait/blob/main/extensions/functions_window.yaml"
+
+    # Official Substrait extension YAML URI for generic aggregate functions (`count`, `first`, `last`, `string_agg`).
+    URI_AGG_GENERIC = "https://github.com/substrait-io/substrait/blob/main/extensions/functions_aggregate_generic.yaml"
+
+    # Official Substrait extension YAML URI for window functions (`row_number`, `rank`, `dense_rank`, `lag`, `lead`).
+    URI_WINDOW_FNS = "https://github.com/substrait-io/substrait/blob/main/extensions/functions_window.yaml"
+
+    # Extension URN used by Querious to declare custom Arrow types (unsigned integers, durations, non-UTC timestamps, null).
     URI_QUERIOUS_TYPES = "urn:querious:types"
-    URI_QUERIOUS_UDFS  = "urn:querious:udfs"
+
+    # Extension URN used by Querious to declare session-registered scalar UDFs and pattern-matching operators.
+    URI_QUERIOUS_UDFS = "urn:querious:udfs"
 
     # ------------------------------------------------------------------
     # Protobuf Wire Compatibility Wrappers (delegating to `::Protobuf`)
     # ------------------------------------------------------------------
+
+    # :nodoc:
     class ProtoWriter < ::Protobuf::Writer
       def write_string_field_always(field_num : Int32, str : String) : Nil
         write_string_field(field_num, str, emit_empty: true)
@@ -51,6 +75,7 @@ module Querious
       end
     end
 
+    # :nodoc:
     class ProtoReader < ::Protobuf::Reader
       def read_packed_int32(wire_type : UInt8, dest : Array(Int32)) : Nil
         case wire_type
@@ -65,32 +90,66 @@ module Querious
     # ------------------------------------------------------------------
     # Substrait Plan, Version & Extensions Messages
     # ------------------------------------------------------------------
+
+    # :nodoc:
     alias FastWriterRef = ::Protobuf::FastWriterRef
+    # :nodoc:
     alias SliceReader = ::Protobuf::SliceReader
 
-    EMPTY_STRINGS     = [] of String
-    EMPTY_TYPES       = [] of SubstraitType
-    EMPTY_FUNC_ARGS   = [] of FunctionArgument
+    # :nodoc:
+    EMPTY_STRINGS = [] of String
+    # :nodoc:
+    EMPTY_TYPES = [] of SubstraitType
+    # :nodoc:
+    EMPTY_FUNC_ARGS = [] of FunctionArgument
+    # :nodoc:
     EMPTY_SORT_FIELDS = [] of SortField
-    EMPTY_EXPRS       = [] of Expression
-    EMPTY_INT32S      = [] of Int32
-    EMPTY_GROUPINGS   = [] of AggregateGrouping
-    EMPTY_MEASURES    = [] of AggregateMeasure
-    EMPTY_URIS        = [] of SimpleExtensionURI
-    EMPTY_EXTS        = [] of SimpleExtensionDeclaration
-    EMPTY_PLAN_RELS   = [] of PlanRel
-    EMPTY_PROTO_ANYS  = [] of ProtoAny
+    # :nodoc:
+    EMPTY_EXPRS = [] of Expression
+    # :nodoc:
+    EMPTY_INT32S = [] of Int32
+    # :nodoc:
+    EMPTY_GROUPINGS = [] of AggregateGrouping
+    # :nodoc:
+    EMPTY_MEASURES = [] of AggregateMeasure
+    # :nodoc:
+    EMPTY_URIS = [] of SimpleExtensionURI
+    # :nodoc:
+    EMPTY_EXTS = [] of SimpleExtensionDeclaration
+    # :nodoc:
+    EMPTY_PLAN_RELS = [] of PlanRel
+    # :nodoc:
+    EMPTY_PROTO_ANYS = [] of ProtoAny
 
+    # :nodoc:
     SINGLE_INT32_ARRAYS = StaticArray(Array(Int32), 16).new { |i| [i] }
 
     # Substrait specification version metadata embedded in `substrait.Plan`.
+    #
+    # ```
+    # version = Querious::Substrait::Version.new
+    # wire = version.to_proto
+    # decoded = Querious::Substrait::Version.from_proto(wire)
+    # decoded.minor_number # => 63_u32
+    # decoded.producer     # => "querious-0.1.0"
+    # ```
     struct Version
+      # Substrait specification major version number.
       getter major_number : UInt32
+
+      # Substrait specification minor version number.
       getter minor_number : UInt32
+
+      # Substrait specification patch version number.
       getter patch_number : UInt32
+
+      # Optional Git commit hash of the Substrait specification or producer.
       getter git_hash : String
+
+      # Human-readable identifier of the system that produced the plan.
       getter producer : String
 
+      # Creates a `Version` header, defaulting to Querious's targeted Substrait spec version.
       def initialize(
         @major_number : UInt32 = SPEC_MAJOR,
         @minor_number : UInt32 = SPEC_MINOR,
@@ -100,6 +159,7 @@ module Querious
       )
       end
 
+      # :nodoc:
       def encode_to(w : FastWriterRef) : Nil
         w.write_uint32_field(1, @major_number)
         w.write_uint32_field(2, @minor_number)
@@ -108,10 +168,12 @@ module Querious
         w.write_string_field(5, @producer)
       end
 
+      # Serializes this `Version` message into Protobuf v3 wire bytes.
       def to_proto : Bytes
         ::Protobuf.encode_fast { |w| encode_to(w) }
       end
 
+      # :nodoc:
       def self.decode_from(r : SliceReader) : Version
         major = 0_u32
         minor = 0_u32
@@ -131,28 +193,42 @@ module Querious
         new(major, minor, patch, git, prod)
       end
 
+      # Decodes a `Version` message from Protobuf v3 wire bytes.
       def self.from_proto(bytes : Bytes) : Version
         decode_from(SliceReader.new(bytes))
       end
     end
 
-    # Maps a numeric `extension_uri_anchor` to a Substrait extension YAML URI.
+    # Maps a numeric `extension_uri_anchor` to a Substrait extension YAML URI or URN.
+    #
+    # ```
+    # ext_uri = Querious::Substrait::SimpleExtensionURI.new(1_u32, Querious::Substrait::URI_ARITHMETIC)
+    # decoded = Querious::Substrait::SimpleExtensionURI.from_proto(ext_uri.to_proto)
+    # decoded.extension_uri_anchor # => 1_u32
+    # ```
     struct SimpleExtensionURI
+      # Plan-local anchor referenced by `SimpleExtensionDeclaration` entries.
       getter extension_uri_anchor : UInt32
+
+      # URI or URN identifying the Substrait extension definition file.
       getter uri : String
 
+      # Creates a `SimpleExtensionURI` binding `extension_uri_anchor` to `uri`.
       def initialize(@extension_uri_anchor : UInt32, @uri : String)
       end
 
+      # :nodoc:
       def encode_to(w : FastWriterRef) : Nil
         w.write_uint32_field(1, @extension_uri_anchor)
         w.write_string_field(2, @uri)
       end
 
+      # Serializes this `SimpleExtensionURI` message into Protobuf v3 wire bytes.
       def to_proto : Bytes
         ::Protobuf.encode_fast { |w| encode_to(w) }
       end
 
+      # :nodoc:
       def self.decode_from(r : SliceReader) : SimpleExtensionURI
         anchor = 0_u32
         uri = ""
@@ -166,6 +242,7 @@ module Querious
         new(anchor, uri)
       end
 
+      # Decodes a `SimpleExtensionURI` message from Protobuf v3 wire bytes.
       def self.from_proto(bytes : Bytes) : SimpleExtensionURI
         decode_from(SliceReader.new(bytes))
       end
@@ -173,23 +250,32 @@ module Querious
 
     # Extension declaration binding a custom Substrait type name to an integer anchor.
     struct ExtensionType
+      # Anchor referencing the owning `SimpleExtensionURI`.
       getter extension_uri_reference : UInt32
+
+      # Plan-local numeric anchor used by `SubstraitType#type_reference` and `LiteralExpression#type_reference`.
       getter type_anchor : UInt32
+
+      # Name of the user-defined type within the extension namespace (e.g., `"u64"`).
       getter name : String
 
+      # Creates an `ExtensionType` binding `type_anchor` to `name` under `extension_uri_reference`.
       def initialize(@extension_uri_reference : UInt32, @type_anchor : UInt32, @name : String)
       end
 
+      # :nodoc:
       def encode_to(w : FastWriterRef) : Nil
         w.write_uint32_field(4, @extension_uri_reference)
         w.write_uint32_field(2, @type_anchor)
         w.write_string_field(3, @name)
       end
 
+      # Serializes this `ExtensionType` message into Protobuf v3 wire bytes.
       def to_proto : Bytes
         ::Protobuf.encode_fast { |w| encode_to(w) }
       end
 
+      # :nodoc:
       def self.decode_from(r : SliceReader) : ExtensionType
         uri_ref = 0_u32
         anchor = 0_u32
@@ -205,6 +291,7 @@ module Querious
         new(uri_ref, anchor, name)
       end
 
+      # Decodes an `ExtensionType` message from Protobuf v3 wire bytes.
       def self.from_proto(bytes : Bytes) : ExtensionType
         decode_from(SliceReader.new(bytes))
       end
@@ -212,23 +299,32 @@ module Querious
 
     # Extension declaration binding a Substrait type variation name to an integer anchor.
     struct ExtensionTypeVariation
+      # Anchor referencing the owning `SimpleExtensionURI`.
       getter extension_uri_reference : UInt32
+
+      # Plan-local numeric anchor used by `SubstraitType#type_variation_reference`.
       getter type_variation_anchor : UInt32
+
+      # Name of the type variation (e.g., `"unsigned"`).
       getter name : String
 
+      # Creates an `ExtensionTypeVariation` binding `type_variation_anchor` to `name` under `extension_uri_reference`.
       def initialize(@extension_uri_reference : UInt32, @type_variation_anchor : UInt32, @name : String)
       end
 
+      # :nodoc:
       def encode_to(w : FastWriterRef) : Nil
         w.write_uint32_field(4, @extension_uri_reference)
         w.write_uint32_field(2, @type_variation_anchor)
         w.write_string_field(3, @name)
       end
 
+      # Serializes this `ExtensionTypeVariation` message into Protobuf v3 wire bytes.
       def to_proto : Bytes
         ::Protobuf.encode_fast { |w| encode_to(w) }
       end
 
+      # :nodoc:
       def self.decode_from(r : SliceReader) : ExtensionTypeVariation
         uri_ref = 0_u32
         anchor = 0_u32
@@ -244,30 +340,40 @@ module Querious
         new(uri_ref, anchor, name)
       end
 
+      # Decodes an `ExtensionTypeVariation` message from Protobuf v3 wire bytes.
       def self.from_proto(bytes : Bytes) : ExtensionTypeVariation
         decode_from(SliceReader.new(bytes))
       end
     end
 
-    # Extension declaration binding a Substrait scalar/aggregate/window function name to an anchor.
+    # Extension declaration binding a Substrait scalar, aggregate, or window function name to an anchor.
     struct ExtensionFunction
+      # Anchor referencing the owning `SimpleExtensionURI`.
       getter extension_uri_reference : UInt32
+
+      # Plan-local numeric anchor referenced by function expressions.
       getter function_anchor : UInt32
+
+      # Function name or compound signature (e.g., `"add"` or `"add:i64_i64"`).
       getter name : String
 
+      # Creates an `ExtensionFunction` binding `function_anchor` to `name` under `extension_uri_reference`.
       def initialize(@extension_uri_reference : UInt32, @function_anchor : UInt32, @name : String)
       end
 
+      # :nodoc:
       def encode_to(w : FastWriterRef) : Nil
         w.write_uint32_field(4, @extension_uri_reference)
         w.write_uint32_field(2, @function_anchor)
         w.write_string_field(3, @name)
       end
 
+      # Serializes this `ExtensionFunction` message into Protobuf v3 wire bytes.
       def to_proto : Bytes
         ::Protobuf.encode_fast { |w| encode_to(w) }
       end
 
+      # :nodoc:
       def self.decode_from(r : SliceReader) : ExtensionFunction
         uri_ref = 0_u32
         anchor = 0_u32
@@ -283,16 +389,32 @@ module Querious
         new(uri_ref, anchor, name)
       end
 
+      # Decodes an `ExtensionFunction` message from Protobuf v3 wire bytes.
       def self.from_proto(bytes : Bytes) : ExtensionFunction
         decode_from(SliceReader.new(bytes))
       end
     end
 
+    # Tagged union (`oneof mapping_type`) declaring an extension type, type variation, or function
+    # in `SubstraitPlan#extensions`.
+    #
+    # ```
+    # fn_decl = Querious::Substrait::SimpleExtensionDeclaration.for_function(1_u32, 10_u32, "add")
+    # ty_decl = Querious::Substrait::SimpleExtensionDeclaration.for_type(2_u32, 11_u32, "u64")
+    # fn_decl.extension_function.not_nil!.name # => "add"
+    # ty_decl.extension_type.not_nil!.name     # => "u64"
+    # ```
     struct SimpleExtensionDeclaration
+      # Custom type declaration when this entry defines an `ExtensionType`.
       getter extension_type : ExtensionType?
+
+      # Type variation declaration when this entry defines an `ExtensionTypeVariation`.
       getter extension_type_variation : ExtensionTypeVariation?
+
+      # Function declaration when this entry defines an `ExtensionFunction`.
       getter extension_function : ExtensionFunction?
 
+      # Creates a `SimpleExtensionDeclaration` wrapping one of the extension mapping variants.
       def initialize(
         @extension_type : ExtensionType? = nil,
         @extension_type_variation : ExtensionTypeVariation? = nil,
@@ -300,14 +422,17 @@ module Querious
       )
       end
 
+      # Convenience constructor creating a function extension declaration.
       def self.for_function(uri_ref : UInt32, anchor : UInt32, name : String) : SimpleExtensionDeclaration
         new(extension_function: ExtensionFunction.new(uri_ref, anchor, name))
       end
 
+      # Convenience constructor creating a custom type extension declaration.
       def self.for_type(uri_ref : UInt32, anchor : UInt32, name : String) : SimpleExtensionDeclaration
         new(extension_type: ExtensionType.new(uri_ref, anchor, name))
       end
 
+      # :nodoc:
       def encode_to(w : FastWriterRef) : Nil
         if et = @extension_type
           w.write_message(1) { et.encode_to(w) }
@@ -318,10 +443,12 @@ module Querious
         end
       end
 
+      # Serializes this `SimpleExtensionDeclaration` into Protobuf v3 wire bytes.
       def to_proto : Bytes
         ::Protobuf.encode_fast { |w| encode_to(w) }
       end
 
+      # :nodoc:
       def self.decode_from(r : SliceReader) : SimpleExtensionDeclaration
         et : ExtensionType? = nil
         etv : ExtensionTypeVariation? = nil
@@ -337,27 +464,42 @@ module Querious
         new(et, etv, ef)
       end
 
+      # Decodes a `SimpleExtensionDeclaration` from Protobuf v3 wire bytes.
       def self.from_proto(bytes : Bytes) : SimpleExtensionDeclaration
         decode_from(SliceReader.new(bytes))
       end
     end
 
+    # Minimal representation of `google.protobuf.Any`, pairing a `type_url` with raw serialized protobuf `value` bytes.
+    #
+    # ```
+    # any = Querious::Substrait::ProtoAny.new("type.googleapis.com/my.Hint", Bytes[1, 2, 3])
+    # decoded = Querious::Substrait::ProtoAny.from_proto(any.to_proto)
+    # decoded.type_url # => "type.googleapis.com/my.Hint"
+    # ```
     struct ProtoAny
+      # Type URL identifying the protobuf message schema encoded in `#value`.
       property type_url : String
+
+      # Raw protobuf-encoded payload bytes for the message described by `#type_url`.
       property value : Bytes
 
+      # Creates a `ProtoAny` wrapper for `type_url` and serialized `value` bytes.
       def initialize(@type_url : String = "", @value : Bytes = Bytes.empty)
       end
 
+      # :nodoc:
       def encode_to(w : FastWriterRef) : Nil
         w.write_string_field(1, @type_url)
         w.write_bytes_field(2, @value)
       end
 
+      # Serializes this `ProtoAny` message into Protobuf v3 wire bytes.
       def to_proto : Bytes
         ::Protobuf.encode_fast { |w| encode_to(w) }
       end
 
+      # :nodoc:
       def self.decode_from(r : SliceReader) : ProtoAny
         type_url = ""
         value = Bytes.empty
@@ -371,21 +513,36 @@ module Querious
         new(type_url, value)
       end
 
+      # Decodes a `ProtoAny` message from Protobuf v3 wire bytes.
       def self.from_proto(bytes : Bytes) : ProtoAny
         decode_from(SliceReader.new(bytes))
       end
     end
 
+    # Substrait `AdvancedExtension` carrying optional consumer `optimizations` hints and a semantic `enhancement` payload.
+    #
+    # ```
+    # hint = Querious::Substrait::ProtoAny.new("type.googleapis.com/custom.Hint", Bytes[0x01])
+    # enh = Querious::Substrait::ProtoAny.new("type.googleapis.com/custom.Meta", Bytes[0x02])
+    # ext = Querious::Substrait::AdvancedExtension.new([hint], enh)
+    # decoded = Querious::Substrait::AdvancedExtension.from_proto(ext.to_proto)
+    # decoded.optimizations.size # => 1
+    # ```
     struct AdvancedExtension
+      # Optional optimization hints that consumers may safely ignore without altering query semantics.
       property optimizations : Array(ProtoAny)
+
+      # Optional semantic enhancement payload that modifies or augments plan execution behavior.
       property enhancement : ProtoAny?
 
+      # Creates an `AdvancedExtension` with optional `optimizations` and `enhancement` entries.
       def initialize(
         @optimizations : Array(ProtoAny) = [] of ProtoAny,
         @enhancement : ProtoAny? = nil,
       )
       end
 
+      # :nodoc:
       def encode_to(w : FastWriterRef) : Nil
         @optimizations.each { |opt| w.write_message(1) { opt.encode_to(w) } }
         if enh = @enhancement
@@ -393,10 +550,12 @@ module Querious
         end
       end
 
+      # Serializes this `AdvancedExtension` message into Protobuf v3 wire bytes.
       def to_proto : Bytes
         ::Protobuf.encode_fast { |w| encode_to(w) }
       end
 
+      # :nodoc:
       def self.decode_from(r : SliceReader) : AdvancedExtension
         opts = [] of ProtoAny
         enh : ProtoAny? = nil
@@ -410,6 +569,7 @@ module Querious
         new(opts, enh)
       end
 
+      # Decodes an `AdvancedExtension` message from Protobuf v3 wire bytes.
       def self.from_proto(bytes : Bytes) : AdvancedExtension
         decode_from(SliceReader.new(bytes))
       end
@@ -418,53 +578,120 @@ module Querious
     # ------------------------------------------------------------------
     # Substrait Type & NamedStruct (`substrait/type.proto`)
     # ------------------------------------------------------------------
+
+    # Nullability constraint for a `SubstraitType` or `NamedStruct`, matching `substrait.Type.Nullability`.
     enum Nullability : Int32
+      # Nullability was not specified on the wire.
       Unspecified = 0
-      Nullable    = 1
-      Required    = 2
+      # Values of this type may be null.
+      Nullable = 1
+      # Values of this type are guaranteed non-null.
+      Required = 2
     end
 
+    # Protobuf field tag identifying the concrete variant of a `substrait.Type` `oneof kind`.
     enum TypeTag : Int32
-      Boolean              =  1
-      I8                   =  2
-      I16                  =  3
-      I32                  =  5
-      I64                  =  7
-      FP32                 = 10
-      FP64                 = 11
-      String               = 12
-      Binary               = 13
-      Timestamp            = 14
-      Date                 = 16
-      Time                 = 17
-      IntervalYear         = 19
-      IntervalDay          = 20
-      FixedChar            = 21
-      VarChar              = 22
-      FixedBinary          = 23
-      Decimal              = 24
-      Struct               = 25
-      List                 = 27
-      Map                  = 28
-      TimestampTZ          = 29
-      UserDefined          = 30
-      UUID                 = 32
-      PrecisionTimestamp   = 33
+      # Boolean (`substrait.Type.Boolean`, field 1).
+      Boolean = 1
+      # Signed 8-bit integer (field 2).
+      I8 = 2
+      # Signed 16-bit integer (field 3).
+      I16 = 3
+      # Signed 32-bit integer (field 5).
+      I32 = 5
+      # Signed 64-bit integer (field 7).
+      I64 = 7
+      # 32-bit IEEE 754 floating-point number (field 10).
+      FP32 = 10
+      # 64-bit IEEE 754 floating-point number (field 11).
+      FP64 = 11
+      # UTF-8 string (field 12).
+      String = 12
+      # Variable-length binary bytes (field 13).
+      Binary = 13
+      # Microsecond timestamp without timezone (deprecated in favor of `PrecisionTimestamp`, field 14).
+      Timestamp = 14
+      # Calendar date in days since UNIX epoch (field 16).
+      Date = 16
+      # Microsecond time of day (field 17).
+      Time = 17
+      # Year-month calendar interval (field 19).
+      IntervalYear = 19
+      # Day-time interval with optional sub-second precision (field 20).
+      IntervalDay = 20
+      # Fixed-length character string (field 21).
+      FixedChar = 21
+      # Bounded variable-length character string (field 22).
+      VarChar = 22
+      # Fixed-length binary byte array (field 23).
+      FixedBinary = 23
+      # Fixed-point decimal with `precision` and `scale` (field 24).
+      Decimal = 24
+      # Positional struct of child `SubstraitType`s (field 25).
+      Struct = 25
+      # Homogeneous list type whose element type is stored in `struct_types[0]` (field 27).
+      List = 27
+      # Key-value map type whose key/value types are stored in `struct_types[0..1]` (field 28).
+      Map = 28
+      # Microsecond timestamp in UTC (deprecated in favor of `PrecisionTimestampTZ`, field 29).
+      TimestampTZ = 29
+      # Extension-defined custom type referenced via `type_reference` (field 30).
+      UserDefined = 30
+      # 16-byte UUID value (field 32).
+      UUID = 32
+      # Parameterized-precision timestamp without timezone (field 33).
+      PrecisionTimestamp = 33
+      # Parameterized-precision UTC timestamp (field 34).
       PrecisionTimestampTZ = 34
-      IntervalCompound     = 35
-      PrecisionTime        = 36
+      # Compound year-month and day-time interval (field 35).
+      IntervalCompound = 35
+      # Parameterized-precision time of day (field 36).
+      PrecisionTime = 36
     end
 
+    # Substrait data type descriptor corresponding to `substrait.Type`.
+    #
+    # ```
+    # i64 = Querious::Substrait::SubstraitType.new(
+    #   Querious::Substrait::TypeTag::I64,
+    #   nullability: Querious::Substrait::Nullability::Required
+    # )
+    # i64.nullable? # => false
+    #
+    # dec = Querious::Substrait::SubstraitType.new(
+    #   Querious::Substrait::TypeTag::Decimal,
+    #   precision: 10,
+    #   scale: 2
+    # )
+    # decoded = Querious::Substrait::SubstraitType.from_proto(dec.to_proto)
+    # decoded.precision # => 10
+    # ```
     class SubstraitType
+      # Discriminant identifying which `substrait.Type` variant this instance represents.
       getter tag : TypeTag
+
+      # Nullability constraint for values of this type.
       getter nullability : Nullability
+
+      # Optional anchor pointing to an `ExtensionTypeVariation` (e.g., DataFusion's unsigned integer variation).
       getter type_variation_reference : UInt32
+
+      # Precision parameter for `Decimal`, `PrecisionTimestamp`, `PrecisionTimestampTZ`, `PrecisionTime`, and interval types.
       getter precision : Int32
+
+      # Scale parameter for `TypeTag::Decimal`.
       getter scale : Int32
+
+      # Length parameter for `TypeTag::FixedChar`, `TypeTag::VarChar`, and `TypeTag::FixedBinary`.
       getter length : Int32
+
+      # Anchor pointing to an `ExtensionType` when `#tag` is `TypeTag::UserDefined`.
       getter type_reference : UInt32
+
+      # Child types for composite variants (`Struct` fields, `List` element type, or `Map` `[key, value]` types).
       getter struct_types : Array(SubstraitType)
 
+      # Creates a `SubstraitType` with the given `tag` and optional parameterization.
       def initialize(
         @tag : TypeTag,
         @nullability : Nullability = Nullability::Nullable,
@@ -477,6 +704,7 @@ module Querious
       )
       end
 
+      # :nodoc:
       PRIMITIVE_SINGLETONS = begin
         tbl = StaticArray(SubstraitType?, 111).new(nil)
         simple_tags = {
@@ -494,10 +722,12 @@ module Querious
         tbl
       end
 
+      # Returns `true` unless `#nullability` is explicitly `Nullability::Required`.
       def nullable? : Bool
         @nullability != Nullability::Required
       end
 
+      # :nodoc:
       def encode_to(w : FastWriterRef) : Nil
         w.write_message(@tag.value) do
           case @tag
@@ -548,10 +778,12 @@ module Querious
         end
       end
 
+      # Serializes this `SubstraitType` message into Protobuf v3 wire bytes.
       def to_proto : Bytes
         ::Protobuf.encode_fast { |w| encode_to(w) }
       end
 
+      # :nodoc:
       def self.decode_from(r : SliceReader) : SubstraitType
         r.each_field do |fn, wt|
           if wt == ::Protobuf::WIRE_LEN
@@ -567,6 +799,7 @@ module Querious
         raise Error.new("Empty or unsupported substrait.Type message")
       end
 
+      # Decodes a `SubstraitType` message from Protobuf v3 wire bytes.
       def self.from_proto(bytes : Bytes) : SubstraitType
         decode_from(SliceReader.new(bytes))
       end
@@ -688,11 +921,31 @@ module Querious
       end
     end
 
+    # Top-level schema descriptor pairing column `names` with positional `struct_types`
+    # (`substrait.NamedStruct`).
+    #
+    # ```
+    # schema = Querious::Substrait::NamedStruct.new(
+    #   names: ["id", "region"],
+    #   struct_types: [
+    #     Querious::Substrait::SubstraitType.new(Querious::Substrait::TypeTag::I64),
+    #     Querious::Substrait::SubstraitType.new(Querious::Substrait::TypeTag::String),
+    #   ]
+    # )
+    # decoded = Querious::Substrait::NamedStruct.from_proto(schema.to_proto)
+    # decoded.names # => ["id", "region"]
+    # ```
     struct NamedStruct
+      # Column names in schema order.
       getter names : Array(String)
+
+      # Column data types corresponding positionally to `#names`.
       getter struct_types : Array(SubstraitType)
+
+      # Nullability of the enclosing struct record itself.
       getter nullability : Nullability
 
+      # Creates a `NamedStruct` with column `names`, `struct_types`, and outer `nullability`.
       def initialize(
         @names : Array(String) = EMPTY_STRINGS,
         @struct_types : Array(SubstraitType) = EMPTY_TYPES,
@@ -700,6 +953,7 @@ module Querious
       )
       end
 
+      # :nodoc:
       def encode_to(w : FastWriterRef) : Nil
         @names.each { |n| w.write_string_field(1, n, emit_empty: true) }
         w.write_message(2) do
@@ -708,10 +962,12 @@ module Querious
         end
       end
 
+      # Serializes this `NamedStruct` message into Protobuf v3 wire bytes.
       def to_proto : Bytes
         ::Protobuf.encode_fast { |w| encode_to(w) }
       end
 
+      # :nodoc:
       def self.decode_from(r : SliceReader) : NamedStruct
         names : Array(String)? = nil
         types : Array(SubstraitType)? = nil
@@ -739,6 +995,7 @@ module Querious
         new(names || EMPTY_STRINGS, types || EMPTY_TYPES, nullability)
       end
 
+      # Decodes a `NamedStruct` message from Protobuf v3 wire bytes.
       def self.from_proto(bytes : Bytes) : NamedStruct
         decode_from(SliceReader.new(bytes))
       end
@@ -747,12 +1004,24 @@ module Querious
     # ------------------------------------------------------------------
     # Substrait Expressions (`substrait/algebra.proto`)
     # ------------------------------------------------------------------
+
+    # Column projection mask attached to `ReadRel#projection`, selecting zero-based field
+    # indices from the base table schema (`substrait.Expression.MaskExpression`).
+    #
+    # ```
+    # mask = Querious::Substrait::MaskExpression.new([0, 2])
+    # decoded = Querious::Substrait::MaskExpression.from_proto(mask.to_proto)
+    # decoded.fields # => [0, 2]
+    # ```
     struct MaskExpression
+      # Zero-based column indices retained from the table's base schema.
       getter fields : Array(Int32)
 
+      # Creates a `MaskExpression` selecting the column indices in `fields`.
       def initialize(@fields : Array(Int32))
       end
 
+      # :nodoc:
       def encode_to(w : FastWriterRef) : Nil
         w.write_message(1) do
           @fields.each do |idx|
@@ -763,10 +1032,12 @@ module Querious
         end
       end
 
+      # Serializes this `MaskExpression` message into Protobuf v3 wire bytes.
       def to_proto : Bytes
         ::Protobuf.encode_fast { |w| encode_to(w) }
       end
 
+      # :nodoc:
       def self.decode_from(r : SliceReader) : MaskExpression
         fields = [] of Int32
         r.each_field do |fn, wt|
@@ -791,81 +1062,149 @@ module Querious
         new(fields)
       end
 
+      # Decodes a `MaskExpression` message from Protobuf v3 wire bytes.
       def self.from_proto(bytes : Bytes) : MaskExpression
         decode_from(SliceReader.new(bytes))
       end
     end
 
+    # Protobuf field tag identifying the value variant of a `substrait.Expression.Literal`.
     enum LiteralKind : Int32
-      Boolean              =  1
-      I8                   =  2
-      I16                  =  3
-      I32                  =  5
-      I64                  =  7
-      FP32                 = 10
-      FP64                 = 11
-      String               = 12
-      Binary               = 13
-      Timestamp            = 14
-      Date                 = 16
-      Time                 = 17
-      IntervalYearToMonth  = 19
-      IntervalDayToSecond  = 20
-      FixedChar            = 21
-      VarChar              = 22
-      FixedBinary          = 23
-      Decimal              = 24
-      Struct               = 25
-      Map                  = 26
-      TimestampTZ          = 27
-      UUID                 = 28
-      Null                 = 29
-      List                 = 30
-      EmptyList            = 31
-      EmptyMap             = 32
-      UserDefined          = 33
-      PrecisionTimestamp   = 34
+      # Boolean literal (field 1).
+      Boolean = 1
+      # Signed 8-bit integer literal (field 2).
+      I8 = 2
+      # Signed 16-bit integer literal (field 3).
+      I16 = 3
+      # Signed 32-bit integer literal (field 5).
+      I32 = 5
+      # Signed 64-bit integer literal (field 7).
+      I64 = 7
+      # 32-bit floating-point literal (field 10).
+      FP32 = 10
+      # 64-bit floating-point literal (field 11).
+      FP64 = 11
+      # UTF-8 string literal (field 12).
+      String = 12
+      # Binary byte-slice literal (field 13).
+      Binary = 13
+      # Microsecond timestamp literal without timezone (field 14).
+      Timestamp = 14
+      # Date literal in days since UNIX epoch (field 16).
+      Date = 16
+      # Microsecond time-of-day literal (field 17).
+      Time = 17
+      # Year-month interval literal stored as total months (field 19).
+      IntervalYearToMonth = 19
+      # Day-second interval literal normalized to nanoseconds (field 20).
+      IntervalDayToSecond = 20
+      # Fixed-length character string literal (field 21).
+      FixedChar = 21
+      # Bounded variable-length character string literal (field 22).
+      VarChar = 22
+      # Fixed-length binary literal (field 23).
+      FixedBinary = 23
+      # Fixed-point decimal literal decoded as `Float64` (field 24).
+      Decimal = 24
+      # Struct literal stored as raw protobuf payload bytes (field 25).
+      Struct = 25
+      # Map literal stored as raw protobuf payload bytes (field 26).
+      Map = 26
+      # Microsecond UTC timestamp literal (field 27).
+      TimestampTZ = 27
+      # 16-byte UUID literal (field 28).
+      UUID = 28
+      # Typed SQL `NULL` literal paired with `LiteralExpression#null_type` (field 29).
+      Null = 29
+      # List literal stored as raw protobuf payload bytes (field 30).
+      List = 30
+      # Empty typed list literal (field 31).
+      EmptyList = 31
+      # Empty typed map literal (field 32).
+      EmptyMap = 32
+      # Extension-defined custom literal paired with `LiteralExpression#type_reference` (field 33).
+      UserDefined = 33
+      # Parameterized-precision timestamp literal without timezone (field 34).
+      PrecisionTimestamp = 34
+      # Parameterized-precision UTC timestamp literal (field 35).
       PrecisionTimestampTZ = 35
-      IntervalCompound     = 36
-      PrecisionTime        = 37
+      # Compound interval literal stored as raw protobuf payload bytes (field 36).
+      IntervalCompound = 36
+      # Parameterized-precision time-of-day literal (field 37).
+      PrecisionTime = 37
     end
 
+    # Behavior of `CastExpression` when an input value cannot be converted to the target type.
     enum FailureBehavior : Int32
-      Unspecified    = 0
-      ReturnNull     = 1
+      # Failure behavior was not specified on the wire.
+      Unspecified = 0
+      # Produce `NULL` on cast failure (equivalent to SQL `TRY_CAST`).
+      ReturnNull = 1
+      # Raise an execution error on cast failure (equivalent to strict SQL `CAST`).
       ThrowException = 2
     end
 
+    # Sort ordering and null-placement direction for `SortField` (`substrait.SortField.SortDirection`).
     enum SortDirection : Int32
-      Unspecified    = 0
-      AscNullsFirst  = 1
-      AscNullsLast   = 2
-      DescNullsFirst = 3
-      DescNullsLast  = 4
-      Clustered      = 5
-    end
-
-    enum AggregationPhase : Int32
-      Unspecified                = 0
-      InitialToIntermediate      = 1
-      IntermediateToIntermediate = 2
-      InitialToResult            = 3
-      IntermediateToResult       = 4
-    end
-
-    enum AggregationInvocation : Int32
+      # Direction was not specified on the wire.
       Unspecified = 0
-      All         = 1
-      Distinct    = 2
+      # Ascending order with `NULL` values sorted first.
+      AscNullsFirst = 1
+      # Ascending order with `NULL` values sorted last.
+      AscNullsLast = 2
+      # Descending order with `NULL` values sorted first.
+      DescNullsFirst = 3
+      # Descending order with `NULL` values sorted last.
+      DescNullsLast = 4
+      # Equal keys grouped contiguously without specifying total order.
+      Clustered = 5
     end
 
+    # Execution phase of an `AggregateFunction` or `WindowFunctionExpression` (`substrait.AggregationPhase`).
+    enum AggregationPhase : Int32
+      # Aggregation phase was not specified.
+      Unspecified = 0
+      # Partial aggregation producing intermediate accumulator state.
+      InitialToIntermediate = 1
+      # Merging multiple intermediate accumulator states into a combined intermediate state.
+      IntermediateToIntermediate = 2
+      # Single-stage aggregation from raw inputs directly to final result.
+      InitialToResult = 3
+      # Finalizing intermediate accumulator state into final aggregate output.
+      IntermediateToResult = 4
+    end
+
+    # Duplicate-handling mode of an `AggregateFunction` (`substrait.AggregateFunction.AggregationInvocation`).
+    enum AggregationInvocation : Int32
+      # Invocation mode was not specified.
+      Unspecified = 0
+      # Aggregate over all non-null input values (`ALL`).
+      All = 1
+      # Deduplicate input values before aggregating (`DISTINCT`).
+      Distinct = 2
+    end
+
+    # Abstract base class for all Substrait expression AST nodes (`substrait.Expression`).
+    #
+    # Concrete subclasses encode themselves under their respective `oneof rex_type`
+    # field tag and can be decoded polymorphically via `Expression.from_proto`.
+    #
+    # ```
+    # lit = Querious::Substrait::LiteralExpression.new(Querious::Substrait::LiteralKind::I64, 42_i64)
+    # bytes = lit.to_proto
+    # decoded = Querious::Substrait::Expression.from_proto(bytes)
+    # decoded.as(Querious::Substrait::LiteralExpression).value # => 42_i64
+    # ```
     abstract class Expression
+      # :nodoc:
       abstract def encode_to(w : FastWriterRef) : Nil
 
+      # Serializes this `Expression` node into Protobuf v3 wire bytes.
       def to_proto : Bytes
         ::Protobuf.encode_fast { |w| encode_to(w) }
       end
 
+      # :nodoc:
       def self.decode_from(r : SliceReader) : Expression
         r.each_field do |fn, wt|
           case fn
@@ -882,22 +1221,54 @@ module Querious
         raise UnsupportedError.new("Unsupported or empty substrait.Expression variant")
       end
 
+      # Decodes a concrete `Expression` subclass from Protobuf v3 wire bytes.
+      #
+      # Raises `Querious::UnsupportedError` if the encoded expression variant is
+      # empty or unsupported.
       def self.from_proto(bytes : Bytes) : Expression
         decode_from(SliceReader.new(bytes))
       end
     end
 
+    # Constant literal expression (`substrait.Expression.Literal`).
+    #
+    # ```
+    # str_lit = Querious::Substrait::LiteralExpression.new(
+    #   Querious::Substrait::LiteralKind::String,
+    #   "east"
+    # )
+    # null_i64 = Querious::Substrait::LiteralExpression.new(
+    #   Querious::Substrait::LiteralKind::Null,
+    #   null_type: Querious::Substrait::SubstraitType.new(Querious::Substrait::TypeTag::I64),
+    #   nullable: true
+    # )
+    # ```
     class LiteralExpression < Expression
+      # Union of Crystal scalar types that can be stored in `#value`.
       alias Value = Nil | Bool | Int8 | Int16 | Int32 | Int64 | UInt64 | Float32 | Float64 | String | Bytes
 
+      # Substrait literal variant tag identifying how `#value` is encoded on the wire.
       getter kind : LiteralKind
+
+      # Decoded scalar payload for this literal (`nil` for `LiteralKind::Null`).
       getter value : Value
+
+      # Target `SubstraitType` of a `NULL` literal when `#kind` is `LiteralKind::Null`.
       getter null_type : SubstraitType?
+
+      # Precision parameter for `PrecisionTimestamp`, `PrecisionTimestampTZ`, `PrecisionTime`, and `Decimal` literals.
       getter precision : Int32
+
+      # Anchor referencing an `ExtensionType` when `#kind` is `LiteralKind::UserDefined`.
       getter type_reference : UInt32
+
+      # Returns `true` if the literal's type is marked nullable on the wire.
       getter? nullable : Bool
+
+      # Optional anchor referencing an `ExtensionTypeVariation` (e.g., unsigned integer variation).
       getter type_variation_reference : UInt32
 
+      # Creates a `LiteralExpression` of the given `kind` and optional `value` and metadata.
       def initialize(
         @kind : LiteralKind,
         @value : Value = nil,
@@ -909,6 +1280,7 @@ module Querious
       )
       end
 
+      # :nodoc:
       def encode_to(w : FastWriterRef) : Nil
         w.write_message(1) do
           case @kind
@@ -972,6 +1344,7 @@ module Querious
         end
       end
 
+      # :nodoc:
       def self.decode_inner(r : SliceReader) : LiteralExpression
         kind : LiteralKind? = nil
         value : Value = nil
@@ -1192,16 +1565,36 @@ module Querious
         new(k, value, null_type, precision, type_ref, nullable, type_var_ref)
       end
 
+      # :nodoc:
       def self.from_proto_inner(bytes : Bytes) : LiteralExpression
         decode_inner(SliceReader.new(bytes))
       end
     end
 
+    # Positional column reference into an input or outer relation schema
+    # (`substrait.Expression.FieldReference`).
+    #
+    # ```
+    # col0 = Querious::Substrait::FieldReferenceExpression.new(0)
+    # outer_col = Querious::Substrait::FieldReferenceExpression.new(
+    #   2,
+    #   root_reference: false,
+    #   outer_reference_steps: 1_u32
+    # )
+    # col0.field_index                # => 0
+    # outer_col.outer_reference_steps # => 1_u32
+    # ```
     class FieldReferenceExpression < Expression
+      # Zero-based column ordinal in the referenced relation's output schema.
       getter field_index : Int32
+
+      # Returns `true` when this reference targets the direct input relation's root schema.
       getter? root_reference : Bool
+
+      # Number of enclosing correlated query scopes to traverse for an outer reference, or `nil`.
       getter outer_reference_steps : UInt32?
 
+      # Creates a `FieldReferenceExpression` targeting column `field_index`.
       def initialize(
         @field_index : Int32,
         @root_reference : Bool = true,
@@ -1209,10 +1602,14 @@ module Querious
       )
       end
 
-      ROOT_FIELD_REFS          = StaticArray(FieldReferenceExpression, 64).new { |i| FieldReferenceExpression.new(i, true, nil) }
+      # :nodoc:
+      ROOT_FIELD_REFS = StaticArray(FieldReferenceExpression, 64).new { |i| FieldReferenceExpression.new(i, true, nil) }
+      # :nodoc:
       SINGLE_FIELD_EXPR_ARRAYS = StaticArray(Array(Expression), 64).new { |i| [ROOT_FIELD_REFS[i].as(Expression)] }
-      SINGLE_FIELD_ARG_ARRAYS  = StaticArray(Array(FunctionArgument), 64).new { |i| [FunctionArgument.new(value: ROOT_FIELD_REFS[i])] }
+      # :nodoc:
+      SINGLE_FIELD_ARG_ARRAYS = StaticArray(Array(FunctionArgument), 64).new { |i| [FunctionArgument.new(value: ROOT_FIELD_REFS[i])] }
 
+      # :nodoc:
       def encode_to(w : FastWriterRef) : Nil
         w.write_message(2) do
           w.write_message(1) do
@@ -1230,6 +1627,7 @@ module Querious
         end
       end
 
+      # :nodoc:
       def self.decode_inner(r : SliceReader) : FieldReferenceExpression
         field_idx = 0
         is_root = false
@@ -1271,18 +1669,37 @@ module Querious
         new(field_idx, is_root || outer_steps.nil?, outer_steps)
       end
 
+      # :nodoc:
       def self.from_proto_inner(bytes : Bytes) : FieldReferenceExpression
         decode_inner(SliceReader.new(bytes))
       end
     end
 
+    # Membership test expression (`value IN (options...)`) corresponding to
+    # `substrait.Expression.SingularOrList`.
+    #
+    # ```
+    # in_list = Querious::Substrait::SingularOrListExpression.new(
+    #   Querious::Substrait::FieldReferenceExpression.new(0),
+    #   [
+    #     Querious::Substrait::LiteralExpression.new(Querious::Substrait::LiteralKind::I64, 1_i64).as(Querious::Substrait::Expression),
+    #     Querious::Substrait::LiteralExpression.new(Querious::Substrait::LiteralKind::I64, 2_i64).as(Querious::Substrait::Expression),
+    #   ]
+    # )
+    # in_list.options.size # => 2
+    # ```
     class SingularOrListExpression < Expression
+      # Target expression tested against `#options`.
       getter value : Expression
+
+      # Candidate expressions compared for equality with `#value`.
       getter options : Array(Expression)
 
+      # Creates a `SingularOrListExpression` checking whether `value` matches any element of `options`.
       def initialize(@value : Expression, @options : Array(Expression))
       end
 
+      # :nodoc:
       def encode_to(w : FastWriterRef) : Nil
         w.write_message(8) do
           w.write_message(1) { @value.encode_to(w) }
@@ -1290,6 +1707,7 @@ module Querious
         end
       end
 
+      # :nodoc:
       def self.decode_inner(r : SliceReader) : SingularOrListExpression
         val : Expression? = nil
         opts : Array(Expression)? = nil
@@ -1306,19 +1724,29 @@ module Querious
         new(val || raise(Error.new("SingularOrList missing value")), opts || EMPTY_EXPRS)
       end
 
+      # :nodoc:
       def self.from_proto_inner(bytes : Bytes) : SingularOrListExpression
         decode_inner(SliceReader.new(bytes))
       end
     end
 
+    # Single argument passed to a scalar, aggregate, or window function
+    # (`substrait.FunctionArgument`).
     struct FunctionArgument
+      # Expression value argument, when the argument is a runtime expression.
       getter value : Expression?
+
+      # Type argument, when the function takes a compile-time `SubstraitType` parameter.
       getter type : SubstraitType?
+
+      # Enum option string argument, when the function takes a Substrait enum option.
       getter enum_val : String?
 
+      # Creates a `FunctionArgument` wrapping a `value` expression, a `type`, or an `enum_val`.
       def initialize(@value : Expression? = nil, @type : SubstraitType? = nil, @enum_val : String? = nil)
       end
 
+      # :nodoc:
       def encode_to(w : FastWriterRef) : Nil
         if ev = @enum_val
           w.write_string_field(1, ev, emit_empty: true)
@@ -1329,10 +1757,12 @@ module Querious
         end
       end
 
+      # Serializes this `FunctionArgument` message into Protobuf v3 wire bytes.
       def to_proto : Bytes
         ::Protobuf.encode_fast { |w| encode_to(w) }
       end
 
+      # :nodoc:
       def self.decode_from(r : SliceReader) : FunctionArgument
         val : Expression? = nil
         ty : SubstraitType? = nil
@@ -1348,16 +1778,38 @@ module Querious
         new(val, ty, ev)
       end
 
+      # Decodes a `FunctionArgument` message from Protobuf v3 wire bytes.
       def self.from_proto(bytes : Bytes) : FunctionArgument
         decode_from(SliceReader.new(bytes))
       end
     end
 
+    # Scalar function invocation expression (`substrait.Expression.ScalarFunction`).
+    #
+    # ```
+    # fn_expr = Querious::Substrait::ScalarFunctionExpression.new(
+    #   function_reference: 1_u32,
+    #   arguments: [
+    #     Querious::Substrait::FunctionArgument.new(value: Querious::Substrait::FieldReferenceExpression.new(0)),
+    #     Querious::Substrait::FunctionArgument.new(
+    #       value: Querious::Substrait::LiteralExpression.new(Querious::Substrait::LiteralKind::I64, 10_i64)
+    #     ),
+    #   ],
+    #   output_type: Querious::Substrait::SubstraitType.new(Querious::Substrait::TypeTag::I64)
+    # )
+    # fn_expr.arguments.size # => 2
+    # ```
     class ScalarFunctionExpression < Expression
+      # Anchor referencing an `ExtensionFunction` declared in `SubstraitPlan#extensions`.
       getter function_reference : UInt32
+
+      # Ordered list of `FunctionArgument`s passed to the function.
       getter arguments : Array(FunctionArgument)
+
+      # Optional declared return `SubstraitType` of the function call.
       getter output_type : SubstraitType?
 
+      # Creates a `ScalarFunctionExpression` invoking `function_reference` with `arguments`.
       def initialize(
         @function_reference : UInt32,
         @arguments : Array(FunctionArgument),
@@ -1365,6 +1817,7 @@ module Querious
       )
       end
 
+      # :nodoc:
       def encode_to(w : FastWriterRef) : Nil
         w.write_message(3) do
           w.write_uint32_field(1, @function_reference)
@@ -1375,6 +1828,7 @@ module Querious
         end
       end
 
+      # :nodoc:
       def self.decode_inner(r : SliceReader) : ScalarFunctionExpression
         fn_ref = 0_u32
         args : Array(FunctionArgument)? = nil
@@ -1399,16 +1853,33 @@ module Querious
         new(fn_ref, final_args, out_type)
       end
 
+      # :nodoc:
       def self.from_proto_inner(bytes : Bytes) : ScalarFunctionExpression
         decode_inner(SliceReader.new(bytes))
       end
     end
 
+    # Type cast expression (`substrait.Expression.Cast`).
+    #
+    # ```
+    # cast = Querious::Substrait::CastExpression.new(
+    #   target_type: Querious::Substrait::SubstraitType.new(Querious::Substrait::TypeTag::FP64),
+    #   input: Querious::Substrait::FieldReferenceExpression.new(0),
+    #   failure_behavior: Querious::Substrait::FailureBehavior::ThrowException
+    # )
+    # cast.target_type.tag # => Querious::Substrait::TypeTag::FP64
+    # ```
     class CastExpression < Expression
+      # Destination `SubstraitType` to convert `#input` into.
       getter target_type : SubstraitType
+
+      # Expression whose value is being cast.
       getter input : Expression
+
+      # Error handling mode when a value cannot be converted to `#target_type`.
       getter failure_behavior : FailureBehavior
 
+      # Creates a `CastExpression` converting `input` to `target_type` using `failure_behavior`.
       def initialize(
         @target_type : SubstraitType,
         @input : Expression,
@@ -1416,6 +1887,7 @@ module Querious
       )
       end
 
+      # :nodoc:
       def encode_to(w : FastWriterRef) : Nil
         w.write_message(11) do
           w.write_message(1) { @target_type.encode_to(w) }
@@ -1424,6 +1896,7 @@ module Querious
         end
       end
 
+      # :nodoc:
       def self.decode_inner(r : SliceReader) : CastExpression
         ty : SubstraitType? = nil
         inp : Expression? = nil
@@ -1443,27 +1916,37 @@ module Querious
         )
       end
 
+      # :nodoc:
       def self.from_proto_inner(bytes : Bytes) : CastExpression
         decode_inner(SliceReader.new(bytes))
       end
     end
 
+    # Single `WHEN condition THEN result` branch inside an `IfThenExpression`
+    # (`substrait.Expression.IfThen.IfClause`).
     struct IfClause
+      # Boolean condition expression evaluated for this branch.
       getter if_expr : Expression
+
+      # Result expression returned when `#if_expr` evaluates to `true`.
       getter then_expr : Expression
 
+      # Creates an `IfClause` pairing condition `if_expr` with result `then_expr`.
       def initialize(@if_expr : Expression, @then_expr : Expression)
       end
 
+      # :nodoc:
       def encode_to(w : FastWriterRef) : Nil
         w.write_message(1) { @if_expr.encode_to(w) }
         w.write_message(2) { @then_expr.encode_to(w) }
       end
 
+      # Serializes this `IfClause` message into Protobuf v3 wire bytes.
       def to_proto : Bytes
         ::Protobuf.encode_fast { |w| encode_to(w) }
       end
 
+      # :nodoc:
       def self.decode_from(r : SliceReader) : IfClause
         cond : Expression? = nil
         then_e : Expression? = nil
@@ -1480,18 +1963,36 @@ module Querious
         )
       end
 
+      # Decodes an `IfClause` message from Protobuf v3 wire bytes.
       def self.from_proto(bytes : Bytes) : IfClause
         decode_from(SliceReader.new(bytes))
       end
     end
 
+    # Conditional `CASE WHEN ... THEN ... ELSE ... END` expression
+    # (`substrait.Expression.IfThen`).
+    #
+    # ```
+    # clause = Querious::Substrait::IfClause.new(
+    #   Querious::Substrait::FieldReferenceExpression.new(0),
+    #   Querious::Substrait::LiteralExpression.new(Querious::Substrait::LiteralKind::String, "yes")
+    # )
+    # fallback = Querious::Substrait::LiteralExpression.new(Querious::Substrait::LiteralKind::String, "no")
+    # expr = Querious::Substrait::IfThenExpression.new([clause], fallback)
+    # expr.ifs.size # => 1
+    # ```
     class IfThenExpression < Expression
+      # Ordered list of conditional `IfClause` branches evaluated top-to-bottom.
       getter ifs : Array(IfClause)
+
+      # Optional fallback expression evaluated when no branch in `#ifs` matches.
       getter else_expr : Expression?
 
+      # Creates an `IfThenExpression` with `ifs` branches and optional `else_expr`.
       def initialize(@ifs : Array(IfClause), @else_expr : Expression? = nil)
       end
 
+      # :nodoc:
       def encode_to(w : FastWriterRef) : Nil
         w.write_message(6) do
           @ifs.each { |ic| w.write_message(1) { ic.encode_to(w) } }
@@ -1501,6 +2002,7 @@ module Querious
         end
       end
 
+      # :nodoc:
       def self.decode_inner(r : SliceReader) : IfThenExpression
         ifs = Array(IfClause).new(2)
         else_e : Expression? = nil
@@ -1514,27 +2016,45 @@ module Querious
         new(ifs, else_e)
       end
 
+      # :nodoc:
       def self.from_proto_inner(bytes : Bytes) : IfThenExpression
         decode_inner(SliceReader.new(bytes))
       end
     end
 
+    # Ordering key pairing an `Expression` with a `SortDirection` (`substrait.SortField`).
+    #
+    # ```
+    # sf = Querious::Substrait::SortField.new(
+    #   Querious::Substrait::FieldReferenceExpression.new(0),
+    #   Querious::Substrait::SortDirection::DescNullsLast
+    # )
+    # decoded = Querious::Substrait::SortField.from_proto(sf.to_proto)
+    # decoded.direction # => Querious::Substrait::SortDirection::DescNullsLast
+    # ```
     struct SortField
+      # Expression whose evaluated value determines the sort order.
       getter expr : Expression
+
+      # Ascending/descending and null-placement direction.
       getter direction : SortDirection
 
+      # Creates a `SortField` sorting by `expr` in `direction`.
       def initialize(@expr : Expression, @direction : SortDirection = SortDirection::AscNullsLast)
       end
 
+      # :nodoc:
       def encode_to(w : FastWriterRef) : Nil
         w.write_message(1) { @expr.encode_to(w) }
         w.write_int32_field(2, @direction.value, emit_default: true)
       end
 
+      # Serializes this `SortField` message into Protobuf v3 wire bytes.
       def to_proto : Bytes
         ::Protobuf.encode_fast { |w| encode_to(w) }
       end
 
+      # :nodoc:
       def self.decode_from(r : SliceReader) : SortField
         ex : Expression? = nil
         dir = SortDirection::AscNullsLast
@@ -1548,19 +2068,45 @@ module Querious
         new(ex || raise(Error.new("SortField missing expr")), dir)
       end
 
+      # Decodes a `SortField` message from Protobuf v3 wire bytes.
       def self.from_proto(bytes : Bytes) : SortField
         decode_from(SliceReader.new(bytes))
       end
     end
 
+    # Aggregate function invocation used inside `AggregateMeasure` (`substrait.AggregateFunction`).
+    #
+    # ```
+    # sum_fn = Querious::Substrait::AggregateFunction.new(
+    #   function_reference: 1_u32,
+    #   arguments: [
+    #     Querious::Substrait::FunctionArgument.new(value: Querious::Substrait::FieldReferenceExpression.new(2)),
+    #   ],
+    #   phase: Querious::Substrait::AggregationPhase::InitialToResult,
+    #   output_type: Querious::Substrait::SubstraitType.new(Querious::Substrait::TypeTag::FP64)
+    # )
+    # sum_fn.invocation # => Querious::Substrait::AggregationInvocation::All
+    # ```
     struct AggregateFunction
+      # Anchor referencing an aggregate `ExtensionFunction` in `SubstraitPlan#extensions`.
       getter function_reference : UInt32
+
+      # Ordered arguments supplied to the aggregate function.
       getter arguments : Array(FunctionArgument)
+
+      # Optional intra-aggregate ordering keys (`ORDER BY` within an aggregate).
       getter sorts : Array(SortField)
+
+      # Aggregation execution phase (e.g., `AggregationPhase::InitialToResult`).
       getter phase : AggregationPhase
+
+      # Optional declared return `SubstraitType` of the aggregate result.
       getter output_type : SubstraitType?
+
+      # Duplicate-handling mode (`AggregationInvocation::All` or `AggregationInvocation::Distinct`).
       getter invocation : AggregationInvocation
 
+      # Creates an `AggregateFunction` invoking `function_reference` with the given parameters.
       def initialize(
         @function_reference : UInt32,
         @arguments : Array(FunctionArgument) = EMPTY_FUNC_ARGS,
@@ -1571,6 +2117,7 @@ module Querious
       )
       end
 
+      # :nodoc:
       def encode_to(w : FastWriterRef) : Nil
         w.write_uint32_field(1, @function_reference)
         @sorts.each { |s| w.write_message(3) { s.encode_to(w) } }
@@ -1582,10 +2129,12 @@ module Querious
         @arguments.each { |a| w.write_message(7) { a.encode_to(w) } }
       end
 
+      # Serializes this `AggregateFunction` message into Protobuf v3 wire bytes.
       def to_proto : Bytes
         ::Protobuf.encode_fast { |w| encode_to(w) }
       end
 
+      # :nodoc:
       def self.decode_from(r : SliceReader) : AggregateFunction
         fn_ref = 0_u32
         first_arg : FunctionArgument? = nil
@@ -1639,6 +2188,7 @@ module Querious
         new(fn_ref, final_args, sorts || EMPTY_SORT_FIELDS, phase, out_type, invocation)
       end
 
+      # Decodes an `AggregateFunction` message from Protobuf v3 wire bytes.
       def self.from_proto(bytes : Bytes) : AggregateFunction
         decode_from(SliceReader.new(bytes))
       end
@@ -1647,20 +2197,39 @@ module Querious
     # ------------------------------------------------------------------
     # Substrait Relations (`substrait/algebra.proto`)
     # ------------------------------------------------------------------
+
+    # Common relation metadata controlling output column emission (`substrait.RelCommon`).
+    #
+    # When `#emit_output_mapping` is `nil`, the relation emits all of its direct output columns
+    # in natural order (`RelCommon.direct`). When present, only the listed zero-based column
+    # indices are emitted in that order (`RelCommon.emit`).
+    #
+    # ```
+    # direct = Querious::Substrait::RelCommon.direct
+    # direct.emit_output_mapping # => nil
+    #
+    # emit = Querious::Substrait::RelCommon.emit([2, 0])
+    # emit.emit_output_mapping # => [2, 0]
+    # ```
     struct RelCommon
+      # Zero-based output column remap indices for `RelCommon.Emit`, or `nil` for `RelCommon.Direct`.
       getter emit_output_mapping : Array(Int32)?
 
+      # Creates a `RelCommon` with an optional `emit_output_mapping` (`nil` means direct emission).
       def initialize(@emit_output_mapping : Array(Int32)? = nil)
       end
 
+      # Creates a `RelCommon` configured for `Direct` (identity) output emission.
       def self.direct : RelCommon
         new(nil)
       end
 
+      # Creates a `RelCommon` configured for `Emit` projection/reordering using `mapping`.
       def self.emit(mapping : Array(Int32)) : RelCommon
         new(mapping)
       end
 
+      # :nodoc:
       def encode_to(w : FastWriterRef) : Nil
         if mapping = @emit_output_mapping
           w.write_message(2) do
@@ -1671,10 +2240,12 @@ module Querious
         end
       end
 
+      # Serializes this `RelCommon` message into Protobuf v3 wire bytes.
       def to_proto : Bytes
         ::Protobuf.encode_fast { |w| encode_to(w) }
       end
 
+      # :nodoc:
       def self.decode_from(r : SliceReader) : RelCommon
         mapping : Array(Int32)? = nil
         r.each_field do |fn, wt|
@@ -1696,40 +2267,60 @@ module Querious
         new(mapping)
       end
 
+      # Decodes a `RelCommon` message from Protobuf v3 wire bytes.
       def self.from_proto(bytes : Bytes) : RelCommon
         decode_from(SliceReader.new(bytes))
       end
     end
 
+    # Join algorithm semantics for `JoinRel` (`substrait.JoinRel.JoinType`).
     enum SubstraitJoinType : Int32
+      # Join type was not specified on the wire.
       Unspecified = 0
-      Inner       = 1
-      Outer       = 2
-      Left        = 3
-      Right       = 4
-      LeftSemi    = 5
-      LeftAnti    = 6
+      # Inner join (`INNER JOIN`).
+      Inner = 1
+      # Full outer join (`FULL OUTER JOIN`).
+      Outer = 2
+      # Left outer join (`LEFT OUTER JOIN`).
+      Left = 3
+      # Right outer join (`RIGHT OUTER JOIN`).
+      Right = 4
+      # Left semi join returning left rows with at least one match on the right.
+      LeftSemi = 5
+      # Left anti join returning left rows with no match on the right.
+      LeftAnti = 6
     end
 
+    # Single grouping set in an `AggregateRel` (`substrait.AggregateRel.Grouping`).
+    #
+    # Supports both legacy inline `#grouping_expressions` and Substrait v0.50+
+    # `#expression_references` indexing into `AggregateRel#grouping_expressions`.
     struct AggregateGrouping
+      # Legacy inline grouping key expressions (Substrait pre-v0.50).
       getter grouping_expressions : Array(Expression)
+
+      # Zero-based indices into `AggregateRel#grouping_expressions` (Substrait v0.50+).
       getter expression_references : Array(Int32)
 
+      # Creates an `AggregateGrouping` with inline `grouping_expressions` and/or `expression_references`.
       def initialize(
         @grouping_expressions : Array(Expression) = EMPTY_EXPRS,
         @expression_references : Array(Int32) = EMPTY_INT32S,
       )
       end
 
+      # :nodoc:
       def encode_to(w : FastWriterRef) : Nil
         @grouping_expressions.each { |e| w.write_message(1) { e.encode_to(w) } }
         w.write_packed_int32_field(2, @expression_references) unless @expression_references.empty?
       end
 
+      # Serializes this `AggregateGrouping` message into Protobuf v3 wire bytes.
       def to_proto : Bytes
         ::Protobuf.encode_fast { |w| encode_to(w) }
       end
 
+      # :nodoc:
       def self.decode_from(r : SliceReader) : AggregateGrouping
         exprs : Array(Expression)? = nil
         refs : Array(Int32)? = nil
@@ -1790,18 +2381,26 @@ module Querious
         new(exprs || EMPTY_EXPRS, final_refs)
       end
 
+      # Decodes an `AggregateGrouping` message from Protobuf v3 wire bytes.
       def self.from_proto(bytes : Bytes) : AggregateGrouping
         decode_from(SliceReader.new(bytes))
       end
     end
 
+    # Single aggregate output column pairing an `AggregateFunction` with an optional
+    # `FILTER (WHERE ...)` predicate (`substrait.AggregateRel.Measure`).
     struct AggregateMeasure
+      # Aggregate function evaluated for this measure.
       getter measure : AggregateFunction
+
+      # Optional boolean filter expression restricting which input rows enter `#measure`.
       getter filter : Expression?
 
+      # Creates an `AggregateMeasure` for `measure` with an optional row `filter`.
       def initialize(@measure : AggregateFunction, @filter : Expression? = nil)
       end
 
+      # :nodoc:
       def encode_to(w : FastWriterRef) : Nil
         w.write_message(1) { @measure.encode_to(w) }
         if f = @filter
@@ -1809,10 +2408,12 @@ module Querious
         end
       end
 
+      # Serializes this `AggregateMeasure` message into Protobuf v3 wire bytes.
       def to_proto : Bytes
         ::Protobuf.encode_fast { |w| encode_to(w) }
       end
 
+      # :nodoc:
       def self.decode_from(r : SliceReader) : AggregateMeasure
         meas : AggregateFunction? = nil
         filt : Expression? = nil
@@ -1826,44 +2427,79 @@ module Querious
         new(meas || raise(Error.new("AggregateRel.Measure missing measure")), filt)
       end
 
+      # Decodes an `AggregateMeasure` message from Protobuf v3 wire bytes.
       def self.from_proto(bytes : Bytes) : AggregateMeasure
         decode_from(SliceReader.new(bytes))
       end
     end
 
+    # Set operation kind for `SetRel` matching official `substrait.SetRel.SetOp` wire enum values.
     enum SubstraitSetOp : Int32
-      Unspecified             = 0
-      MinusPrimary            = 1
-      MinusMultiset           = 2
-      IntersectionPrimary     = 3
-      IntersectionMultiset    = 4
-      UnionDistinct           = 5
-      UnionAll                = 6
-      MinusPrimaryAll         = 7
-      IntersectionMultisetAll = 8
-      MinusMultisetAll        = 9
-    end
-
-    enum WindowBoundsType : Int32
+      # Set operation was not specified.
       Unspecified = 0
-      Rows        = 1
-      Range       = 2
+      # `EXCEPT` (distinct difference against primary input).
+      MinusPrimary = 1
+      # `EXCEPT` (multiset distinct difference).
+      MinusMultiset = 2
+      # `INTERSECT` (distinct intersection against primary input).
+      IntersectionPrimary = 3
+      # `INTERSECT` (multiset distinct intersection).
+      IntersectionMultiset = 4
+      # `UNION` (deduplicated union).
+      UnionDistinct = 5
+      # `UNION ALL` (bag union preserving duplicates).
+      UnionAll = 6
+      # `EXCEPT ALL` (bag difference against primary input).
+      MinusPrimaryAll = 7
+      # `INTERSECT ALL` (bag multiset intersection).
+      IntersectionMultisetAll = 8
+      # `EXCEPT ALL` (bag multiset difference).
+      MinusMultisetAll = 9
     end
 
+    # Frame unit mode for `WindowFunctionExpression` (`substrait.Expression.WindowFunction.BoundsType`).
+    enum WindowBoundsType : Int32
+      # Frame units were not specified.
+      Unspecified = 0
+      # Physical row-offset frame (`ROWS BETWEEN ...`).
+      Rows = 1
+      # Logical value-range frame (`RANGE BETWEEN ...`).
+      Range = 2
+    end
+
+    # Discriminant identifying the kind of frame boundary in a `WindowBound`.
     enum WindowBoundKind : UInt8
+      # Fixed offset before the current row (`N PRECEDING`).
       Preceding
+      # Fixed offset after the current row (`N FOLLOWING`).
       Following
+      # Current row boundary (`CURRENT ROW`).
       CurrentRow
+      # Unbounded partition start or end (`UNBOUNDED PRECEDING` / `UNBOUNDED FOLLOWING`).
       Unbounded
     end
 
+    # Lower or upper frame boundary for a `WindowFunctionExpression`
+    # (`substrait.Expression.WindowFunction.Bound`).
+    #
+    # ```
+    # lb = Querious::Substrait::WindowBound.new(Querious::Substrait::WindowBoundKind::Preceding, 1_i64)
+    # ub = Querious::Substrait::WindowBound.new(Querious::Substrait::WindowBoundKind::CurrentRow)
+    # decoded = Querious::Substrait::WindowBound.from_proto(lb.to_proto)
+    # decoded.offset # => 1_i64
+    # ```
     struct WindowBound
+      # Boundary variant (`Preceding`, `Following`, `CurrentRow`, or `Unbounded`).
       getter kind : WindowBoundKind
+
+      # Numeric row/range offset when `#kind` is `Preceding` or `Following`.
       getter offset : Int64
 
+      # Creates a `WindowBound` of `kind` with optional `offset`.
       def initialize(@kind : WindowBoundKind, @offset : Int64 = 0_i64)
       end
 
+      # :nodoc:
       def encode_to(w : FastWriterRef) : Nil
         case @kind
         when .preceding?
@@ -1877,10 +2513,12 @@ module Querious
         end
       end
 
+      # Serializes this `WindowBound` message into Protobuf v3 wire bytes.
       def to_proto : Bytes
         ::Protobuf.encode_fast { |w| encode_to(w) }
       end
 
+      # :nodoc:
       def self.decode_from(r : SliceReader) : WindowBound
         r.each_field do |fn, wt|
           case fn
@@ -1907,22 +2545,55 @@ module Querious
         new(WindowBoundKind::Unbounded)
       end
 
+      # Decodes a `WindowBound` message from Protobuf v3 wire bytes.
       def self.from_proto(bytes : Bytes) : WindowBound
         decode_from(SliceReader.new(bytes))
       end
     end
 
+    # Analytic window function expression (`substrait.Expression.WindowFunction`) supporting
+    # `PARTITION BY`, `ORDER BY`, and `ROWS`/`RANGE` frame bounds.
+    #
+    # ```
+    # wf = Querious::Substrait::WindowFunctionExpression.new(
+    #   function_reference: 1_u32,
+    #   partitions: [Querious::Substrait::FieldReferenceExpression.new(0).as(Querious::Substrait::Expression)],
+    #   sorts: [Querious::Substrait::SortField.new(Querious::Substrait::FieldReferenceExpression.new(1))],
+    #   lower_bound: Querious::Substrait::WindowBound.new(Querious::Substrait::WindowBoundKind::Preceding, 1_i64),
+    #   upper_bound: Querious::Substrait::WindowBound.new(Querious::Substrait::WindowBoundKind::CurrentRow),
+    #   bounds_type: Querious::Substrait::WindowBoundsType::Rows
+    # )
+    # wf.bounds_type # => Querious::Substrait::WindowBoundsType::Rows
+    # ```
     class WindowFunctionExpression < Expression
+      # Anchor referencing a window or aggregate `ExtensionFunction` in `SubstraitPlan#extensions`.
       getter function_reference : UInt32
+
+      # Ordered arguments passed to the window function.
       getter arguments : Array(FunctionArgument)
+
+      # Partition key expressions (`PARTITION BY`).
       getter partitions : Array(Expression)
+
+      # Intra-partition sort keys (`ORDER BY`).
       getter sorts : Array(SortField)
+
+      # Upper (ending) window frame boundary, or `nil` for the default frame end.
       getter upper_bound : WindowBound?
+
+      # Lower (starting) window frame boundary, or `nil` for the default frame start.
       getter lower_bound : WindowBound?
+
+      # Aggregation execution phase of the window function.
       getter phase : AggregationPhase
+
+      # Optional declared return `SubstraitType` of the window function.
       getter output_type : SubstraitType?
+
+      # Window frame unit mode (`Rows`, `Range`, or `Unspecified`).
       getter bounds_type : WindowBoundsType
 
+      # Creates a `WindowFunctionExpression` invoking `function_reference` over the configured window specification.
       def initialize(
         @function_reference : UInt32,
         @arguments : Array(FunctionArgument) = EMPTY_FUNC_ARGS,
@@ -1936,6 +2607,7 @@ module Querious
       )
       end
 
+      # :nodoc:
       def encode_to(w : FastWriterRef) : Nil
         w.write_message(5) do
           w.write_uint32_field(1, @function_reference)
@@ -1956,6 +2628,7 @@ module Querious
         end
       end
 
+      # :nodoc:
       def self.decode_inner(r : SliceReader) : WindowFunctionExpression
         fn_ref = 0_u32
         args : Array(FunctionArgument)? = nil
@@ -1993,23 +2666,43 @@ module Querious
         new(fn_ref, args || EMPTY_FUNC_ARGS, parts || EMPTY_EXPRS, sorts || EMPTY_SORT_FIELDS, ub, lb, phase, out_type, btype)
       end
 
+      # :nodoc:
       def self.from_proto_inner(bytes : Bytes) : WindowFunctionExpression
         decode_inner(SliceReader.new(bytes))
       end
     end
 
+    # Abstract base class for all Substrait relational algebra operators (`substrait.Rel`).
+    #
+    # Concrete subclasses encode themselves under their `oneof rel_type` field tag and
+    # decode polymorphically via `Rel.from_proto`.
+    #
+    # ```
+    # schema = Querious::Substrait::NamedStruct.new(
+    #   ["id"],
+    #   [Querious::Substrait::SubstraitType.new(Querious::Substrait::TypeTag::I64)]
+    # )
+    # read = Querious::Substrait::ReadRel.new(base_schema: schema, named_table: ["users"])
+    # decoded = Querious::Substrait::Rel.from_proto(read.to_proto)
+    # decoded.as(Querious::Substrait::ReadRel).named_table # => ["users"]
+    # ```
     abstract class Rel
+      # Common relation metadata controlling output column emission (`Direct` or `Emit`).
       getter common : RelCommon
 
+      # Initializes the base relation with `common` output mapping metadata.
       def initialize(@common : RelCommon = RelCommon.direct)
       end
 
+      # :nodoc:
       abstract def encode_to(w : FastWriterRef) : Nil
 
+      # Serializes this `Rel` operator tree into Protobuf v3 wire bytes.
       def to_proto : Bytes
         ::Protobuf.encode_fast { |w| encode_to(w) }
       end
 
+      # :nodoc:
       def self.decode_from(r : SliceReader) : Rel
         r.each_field do |fn, wt|
           case fn
@@ -2028,19 +2721,37 @@ module Querious
         raise UnsupportedError.new("Unsupported or empty substrait.Rel variant")
       end
 
+      # Decodes a concrete `Rel` subclass from Protobuf v3 wire bytes.
+      #
+      # Raises `Querious::UnsupportedError` if the encoded relation variant is empty or unsupported.
       def self.from_proto(bytes : Bytes) : Rel
         decode_from(SliceReader.new(bytes))
       end
     end
 
+    # Set-algebra relation combining two or more child relations (`UNION`, `INTERSECT`, `EXCEPT`)
+    # corresponding to `substrait.SetRel`.
+    #
+    # ```
+    # set_rel = Querious::Substrait::SetRel.new(
+    #   [left_rel, right_rel],
+    #   Querious::Substrait::SubstraitSetOp::UnionAll
+    # )
+    # set_rel.op # => Querious::Substrait::SubstraitSetOp::UnionAll
+    # ```
     class SetRel < Rel
+      # Input relations combined by `#op` (at least two).
       getter inputs : Array(Rel)
+
+      # Set operation applied across `#inputs`.
       getter op : SubstraitSetOp
 
+      # Creates a `SetRel` applying `op` to `inputs`.
       def initialize(@inputs : Array(Rel), @op : SubstraitSetOp, common : RelCommon = RelCommon.direct)
         super(common)
       end
 
+      # :nodoc:
       def encode_to(w : FastWriterRef) : Nil
         w.write_message(8) do
           w.write_message(1) { @common.encode_to(w) }
@@ -2049,6 +2760,7 @@ module Querious
         end
       end
 
+      # :nodoc:
       def self.decode_inner(r : SliceReader) : SetRel
         common = RelCommon.direct
         inputs = Array(Rel).new(2)
@@ -2065,19 +2777,30 @@ module Querious
         new(inputs, op, common)
       end
 
+      # :nodoc:
       def self.from_proto_inner(bytes : Bytes) : SetRel
         decode_inner(SliceReader.new(bytes))
       end
     end
 
+    # Cartesian product relation (`CROSS JOIN`) corresponding to `substrait.CrossRel`.
+    #
+    # ```
+    # cross = Querious::Substrait::CrossRel.new(left_rel, right_rel)
+    # ```
     class CrossRel < Rel
+      # Left-hand input relation.
       getter left : Rel
+
+      # Right-hand input relation.
       getter right : Rel
 
+      # Creates a `CrossRel` computing the Cartesian product of `left` and `right`.
       def initialize(@left : Rel, @right : Rel, common : RelCommon = RelCommon.direct)
         super(common)
       end
 
+      # :nodoc:
       def encode_to(w : FastWriterRef) : Nil
         w.write_message(12) do
           w.write_message(1) { @common.encode_to(w) }
@@ -2086,6 +2809,7 @@ module Querious
         end
       end
 
+      # :nodoc:
       def self.decode_inner(r : SliceReader) : CrossRel
         common = RelCommon.direct
         left : Rel? = nil
@@ -2106,20 +2830,56 @@ module Querious
         )
       end
 
+      # :nodoc:
       def self.from_proto_inner(bytes : Bytes) : CrossRel
         decode_inner(SliceReader.new(bytes))
       end
     end
 
+    # Table or virtual-table scan relation (`substrait.ReadRel`).
+    #
+    # Supports named table references (`#named_table`), empty/single-row virtual tables
+    # (`#virtual_table?`), pushed-down `#filter` / `#best_effort_filter` predicates,
+    # and column `#projection` masks.
+    #
+    # ```
+    # base = Querious::Substrait::NamedStruct.new(
+    #   ["id", "region"],
+    #   [
+    #     Querious::Substrait::SubstraitType.new(Querious::Substrait::TypeTag::I64),
+    #     Querious::Substrait::SubstraitType.new(Querious::Substrait::TypeTag::String),
+    #   ]
+    # )
+    # read = Querious::Substrait::ReadRel.new(
+    #   base_schema: base,
+    #   named_table: ["main", "sales"],
+    #   projection: Querious::Substrait::MaskExpression.new([1])
+    # )
+    # read.named_table # => ["main", "sales"]
+    # ```
     class ReadRel < Rel
+      # Full schema of the underlying table before `#projection` or `#common` emission is applied.
       getter base_schema : NamedStruct
+
+      # Optional pushed-down predicate evaluated against `#base_schema`.
       getter filter : Expression?
+
+      # Optional best-effort filter predicate (Substrait `ReadRel.best_effort_filter`, field 11).
       getter best_effort_filter : Expression?
+
+      # Optional column projection mask selecting a subset of columns from `#base_schema`.
       getter projection : MaskExpression?
+
+      # Qualified table name components (e.g., `["sales"]` or `["analytics", "orders"]`), or `nil` for virtual tables.
       getter named_table : Array(String)?
+
+      # Returns `true` when this scan represents a `VirtualTable` (e.g., `SELECT 1 + 2` without `FROM`).
       getter? virtual_table : Bool
+
+      # Number of rows represented by a `VirtualTable` scan (`0` for empty relation, `1` for single-row constant scan).
       getter virtual_row_count : Int32
 
+      # Creates a `ReadRel` scanning a named table or virtual table with optional filter and projection pushdowns.
       def initialize(
         @base_schema : NamedStruct,
         @named_table : Array(String)? = nil,
@@ -2133,6 +2893,7 @@ module Querious
         super(common)
       end
 
+      # :nodoc:
       def encode_to(w : FastWriterRef) : Nil
         w.write_message(1) do
           w.write_message(1) { @common.encode_to(w) }
@@ -2158,6 +2919,7 @@ module Querious
         end
       end
 
+      # :nodoc:
       def self.decode_inner(r : SliceReader) : ReadRel
         common = RelCommon.direct
         base : NamedStruct? = nil
@@ -2196,19 +2958,30 @@ module Querious
         new(base || NamedStruct.new, named, filt, proj, virtual, common, best_filt, vrows)
       end
 
+      # :nodoc:
       def self.from_proto_inner(bytes : Bytes) : ReadRel
         decode_inner(SliceReader.new(bytes))
       end
     end
 
+    # Row-filtering relation (`WHERE` / `HAVING`) corresponding to `substrait.FilterRel`.
+    #
+    # ```
+    # filter = Querious::Substrait::FilterRel.new(read_rel, predicate_expr)
+    # ```
     class FilterRel < Rel
+      # Child input relation whose rows are filtered.
       getter input : Rel
+
+      # Boolean predicate expression evaluated for each row of `#input`.
       getter condition : Expression
 
+      # Creates a `FilterRel` retaining rows from `input` where `condition` evaluates to `true`.
       def initialize(@input : Rel, @condition : Expression, common : RelCommon = RelCommon.direct)
         super(common)
       end
 
+      # :nodoc:
       def encode_to(w : FastWriterRef) : Nil
         w.write_message(2) do
           w.write_message(1) { @common.encode_to(w) }
@@ -2217,6 +2990,7 @@ module Querious
         end
       end
 
+      # :nodoc:
       def self.decode_inner(r : SliceReader) : FilterRel
         common = RelCommon.direct
         inp : Rel? = nil
@@ -2236,20 +3010,38 @@ module Querious
         )
       end
 
+      # :nodoc:
       def self.from_proto_inner(bytes : Bytes) : FilterRel
         decode_inner(SliceReader.new(bytes))
       end
     end
 
+    # Offset and row-limit relation (`LIMIT` / `OFFSET`) corresponding to `substrait.FetchRel`.
+    #
+    # Encodes using Substrait v0.63 `offset_expr` / `count_expr` fields and decodes both
+    # legacy integer fields and v0.63 expression fields. A `#count` of `-1` indicates no limit.
+    #
+    # ```
+    # fetch = Querious::Substrait::FetchRel.new(read_rel, offset: 10_i64, count: 25_i64)
+    # fetch.offset # => 10_i64
+    # fetch.count  # => 25_i64
+    # ```
     class FetchRel < Rel
+      # Child input relation whose output rows are sliced.
       getter input : Rel
+
+      # Number of leading rows to skip (`OFFSET`).
       getter offset : Int64
+
+      # Maximum number of rows to emit (`LIMIT`), or `-1` when unbounded.
       getter count : Int64
 
+      # Creates a `FetchRel` skipping `offset` rows and emitting up to `count` rows (`-1` for no limit).
       def initialize(@input : Rel, @offset : Int64 = 0_i64, @count : Int64 = -1_i64, common : RelCommon = RelCommon.direct)
         super(common)
       end
 
+      # :nodoc:
       def encode_to(w : FastWriterRef) : Nil
         w.write_message(3) do
           w.write_message(1) { @common.encode_to(w) }
@@ -2267,6 +3059,7 @@ module Querious
         end
       end
 
+      # :nodoc:
       def self.decode_inner(r : SliceReader) : FetchRel
         common = RelCommon.direct
         inp : Rel? = nil
@@ -2297,6 +3090,7 @@ module Querious
         new(inp || raise(Error.new("FetchRel missing input")), offset, count, common)
       end
 
+      # :nodoc:
       def self.from_proto_inner(bytes : Bytes) : FetchRel
         decode_inner(SliceReader.new(bytes))
       end
@@ -2316,12 +3110,36 @@ module Querious
       end
     end
 
+    # Grouping and aggregation relation (`GROUP BY` / `SELECT DISTINCT`) corresponding to
+    # `substrait.AggregateRel`.
+    #
+    # ```
+    # grouping = Querious::Substrait::AggregateGrouping.new(expression_references: [0])
+    # measure = Querious::Substrait::AggregateMeasure.new(
+    #   Querious::Substrait::AggregateFunction.new(1_u32)
+    # )
+    # agg = Querious::Substrait::AggregateRel.new(
+    #   input: read_rel,
+    #   groupings: [grouping],
+    #   measures: [measure],
+    #   grouping_expressions: [Querious::Substrait::FieldReferenceExpression.new(0).as(Querious::Substrait::Expression)]
+    # )
+    # agg.measures.size # => 1
+    # ```
     class AggregateRel < Rel
+      # Child input relation whose rows are grouped and aggregated.
       getter input : Rel
+
+      # Grouping sets referencing `#grouping_expressions` or containing inline key expressions.
       getter groupings : Array(AggregateGrouping)
+
+      # Aggregate measures computed per group.
       getter measures : Array(AggregateMeasure)
+
+      # Deduplicated grouping key expressions referenced by `AggregateGrouping#expression_references`.
       getter grouping_expressions : Array(Expression)
 
+      # Creates an `AggregateRel` over `input` with the specified `groupings`, `measures`, and `grouping_expressions`.
       def initialize(
         @input : Rel,
         @groupings : Array(AggregateGrouping) = EMPTY_GROUPINGS,
@@ -2332,6 +3150,7 @@ module Querious
         super(common)
       end
 
+      # :nodoc:
       def encode_to(w : FastWriterRef) : Nil
         w.write_message(4, 2) do
           w.write_message(1) { @common.encode_to(w) }
@@ -2342,8 +3161,10 @@ module Querious
         end
       end
 
+      # :nodoc:
       SINGLE_GROUPING_REF0 = [AggregateGrouping.new(EMPTY_EXPRS, SINGLE_INT32_ARRAYS[0])]
 
+      # :nodoc:
       def self.decode_inner(r : SliceReader) : AggregateRel
         common = RelCommon.direct
         inp : Rel? = nil
@@ -2420,19 +3241,33 @@ module Querious
         )
       end
 
+      # :nodoc:
       def self.from_proto_inner(bytes : Bytes) : AggregateRel
         decode_inner(SliceReader.new(bytes))
       end
     end
 
+    # Ordering relation (`ORDER BY`) corresponding to `substrait.SortRel`.
+    #
+    # ```
+    # sort = Querious::Substrait::SortRel.new(
+    #   read_rel,
+    #   [Querious::Substrait::SortField.new(Querious::Substrait::FieldReferenceExpression.new(0))]
+    # )
+    # ```
     class SortRel < Rel
+      # Child input relation whose rows are ordered.
       getter input : Rel
+
+      # Ordered list of `SortField` keys defining the sort order.
       getter sorts : Array(SortField)
 
+      # Creates a `SortRel` ordering `input` by `sorts`.
       def initialize(@input : Rel, @sorts : Array(SortField), common : RelCommon = RelCommon.direct)
         super(common)
       end
 
+      # :nodoc:
       def encode_to(w : FastWriterRef) : Nil
         w.write_message(5) do
           w.write_message(1) { @common.encode_to(w) }
@@ -2441,6 +3276,7 @@ module Querious
         end
       end
 
+      # :nodoc:
       def self.decode_inner(r : SliceReader) : SortRel
         common = RelCommon.direct
         inp : Rel? = nil
@@ -2456,18 +3292,41 @@ module Querious
         new(inp || raise(Error.new("SortRel missing input")), sorts, common)
       end
 
+      # :nodoc:
       def self.from_proto_inner(bytes : Bytes) : SortRel
         decode_inner(SliceReader.new(bytes))
       end
     end
 
+    # Relational join operator (`INNER`, `LEFT`, `RIGHT`, `FULL`, `SEMI`, `ANTI`)
+    # corresponding to `substrait.JoinRel`.
+    #
+    # ```
+    # join = Querious::Substrait::JoinRel.new(
+    #   left: left_rel,
+    #   right: right_rel,
+    #   expression: eq_expr,
+    #   join_type: Querious::Substrait::SubstraitJoinType::Left
+    # )
+    # join.join_type # => Querious::Substrait::SubstraitJoinType::Left
+    # ```
     class JoinRel < Rel
+      # Left-hand input relation.
       getter left : Rel
+
+      # Right-hand input relation.
       getter right : Rel
+
+      # Join condition expression referencing concatenated `[left..., right...]` field ordinals.
       getter expression : Expression?
+
+      # Optional filter applied after join matching completes.
       getter post_join_filter : Expression?
+
+      # Join algorithm semantics (`Inner`, `Left`, `Right`, `Outer`, `LeftSemi`, `LeftAnti`).
       getter join_type : SubstraitJoinType
 
+      # Creates a `JoinRel` joining `left` and `right` on `expression` with `join_type`.
       def initialize(
         @left : Rel,
         @right : Rel,
@@ -2479,6 +3338,7 @@ module Querious
         super(common)
       end
 
+      # :nodoc:
       def encode_to(w : FastWriterRef) : Nil
         w.write_message(6) do
           w.write_message(1) { @common.encode_to(w) }
@@ -2494,6 +3354,7 @@ module Querious
         end
       end
 
+      # :nodoc:
       def self.decode_inner(r : SliceReader) : JoinRel
         common = RelCommon.direct
         left : Rel? = nil
@@ -2523,19 +3384,38 @@ module Querious
         )
       end
 
+      # :nodoc:
       def self.from_proto_inner(bytes : Bytes) : JoinRel
         decode_inner(SliceReader.new(bytes))
       end
     end
 
+    # Expression projection relation (`SELECT` / window evaluation) corresponding to
+    # `substrait.ProjectRel`.
+    #
+    # By Substrait convention, `ProjectRel` appends `#expressions` after all columns of
+    # `#input`; use `RelCommon.emit` to select only the projected expressions.
+    #
+    # ```
+    # proj = Querious::Substrait::ProjectRel.new(
+    #   input: read_rel,
+    #   expressions: [Querious::Substrait::FieldReferenceExpression.new(0).as(Querious::Substrait::Expression)],
+    #   common: Querious::Substrait::RelCommon.emit([2])
+    # )
+    # ```
     class ProjectRel < Rel
+      # Child input relation whose columns are referenced by `#expressions`.
       getter input : Rel
+
+      # Computed expressions appended after `#input`'s columns before `#common` emission.
       getter expressions : Array(Expression)
 
+      # Creates a `ProjectRel` appending `expressions` to `input` with `common` emission mapping.
       def initialize(@input : Rel, @expressions : Array(Expression), common : RelCommon = RelCommon.direct)
         super(common)
       end
 
+      # :nodoc:
       def encode_to(w : FastWriterRef) : Nil
         w.write_message(7, 2) do
           w.write_message(1) { @common.encode_to(w) }
@@ -2544,6 +3424,7 @@ module Querious
         end
       end
 
+      # :nodoc:
       def self.decode_inner(r : SliceReader) : ProjectRel
         common = RelCommon.direct
         inp : Rel? = nil
@@ -2559,28 +3440,43 @@ module Querious
         new(inp || raise(Error.new("ProjectRel missing input")), exprs, common)
       end
 
+      # :nodoc:
       def self.from_proto_inner(bytes : Bytes) : ProjectRel
         decode_inner(SliceReader.new(bytes))
       end
     end
 
-    # Top-level relation root pairing the output `Rel` tree with final column `names`.
+    # Top-level relation root pairing the output `Rel` tree with final column `names`
+    # (`substrait.RelRoot`).
+    #
+    # ```
+    # root = Querious::Substrait::RelRoot.new(read_rel, ["id", "region"])
+    # decoded = Querious::Substrait::RelRoot.from_proto(root.to_proto)
+    # decoded.names # => ["id", "region"]
+    # ```
     struct RelRoot
+      # Root relational operator producing the query output.
       getter input : Rel
+
+      # Output column names applied to the top-level schema of `#input`.
       getter names : Array(String)
 
+      # Creates a `RelRoot` wrapping `input` with output column `names`.
       def initialize(@input : Rel, @names : Array(String) = EMPTY_STRINGS)
       end
 
+      # :nodoc:
       def encode_to(w : FastWriterRef) : Nil
         w.write_message(1, 2) { @input.encode_to(w) }
         @names.each { |n| w.write_string_field(2, n, emit_empty: true) }
       end
 
+      # Serializes this `RelRoot` message into Protobuf v3 wire bytes.
       def to_proto : Bytes
         ::Protobuf.encode_fast { |w| encode_to(w) }
       end
 
+      # :nodoc:
       def self.decode_from(r : SliceReader) : RelRoot
         inp : Rel? = nil
         names : Array(String)? = nil
@@ -2597,19 +3493,32 @@ module Querious
         new(inp || raise(Error.new("RelRoot missing input")), names || EMPTY_STRINGS)
       end
 
+      # Decodes a `RelRoot` message from Protobuf v3 wire bytes.
       def self.from_proto(bytes : Bytes) : RelRoot
         decode_from(SliceReader.new(bytes))
       end
     end
 
-    # Plan-level relation entry wrapping either a bare `Rel` or a named `RelRoot`.
+    # Plan-level relation entry wrapping either a bare `Rel` or a named `RelRoot`
+    # (`substrait.PlanRel`).
+    #
+    # ```
+    # root = Querious::Substrait::RelRoot.new(read_rel, ["id"])
+    # plan_rel = Querious::Substrait::PlanRel.new(root: root)
+    # plan_rel.root.not_nil!.names # => ["id"]
+    # ```
     struct PlanRel
+      # Bare `Rel` tree when this entry does not carry top-level output column names.
       getter rel : Rel?
+
+      # Named `RelRoot` entry pairing a `Rel` tree with final output column names.
       getter root : RelRoot?
 
+      # Creates a `PlanRel` containing either a bare `rel` or a named `root`.
       def initialize(@rel : Rel? = nil, @root : RelRoot? = nil)
       end
 
+      # :nodoc:
       def encode_to(w : FastWriterRef) : Nil
         if r = @rel
           w.write_message(1, 2) { r.encode_to(w) }
@@ -2618,10 +3527,12 @@ module Querious
         end
       end
 
+      # Serializes this `PlanRel` message into Protobuf v3 wire bytes.
       def to_proto : Bytes
         ::Protobuf.encode_fast { |w| encode_to(w) }
       end
 
+      # :nodoc:
       def self.decode_from(r : SliceReader) : PlanRel
         rel : Rel? = nil
         root : RelRoot? = nil
@@ -2635,6 +3546,7 @@ module Querious
         new(rel, root)
       end
 
+      # Decodes a `PlanRel` message from Protobuf v3 wire bytes.
       def self.from_proto(bytes : Bytes) : PlanRel
         decode_from(SliceReader.new(bytes))
       end
@@ -2644,16 +3556,43 @@ module Querious
     #
     # Can be produced from any `Querious::LogicalPlan` via `Substrait.to_plan_message`,
     # serialized with `#to_protobuf`, and parsed back with `SubstraitPlan.from_protobuf`.
+    #
+    # ```
+    # session = Querious::Session.new
+    # plan_msg = Querious::Substrait.to_plan_message(session.sql("SELECT 1 + 2 AS answer"))
+    # plan_msg.version.producer # => "querious-0.1.0"
+    # plan_msg.function_names   # => ["add"]
+    #
+    # wire = plan_msg.to_protobuf
+    # reparsed = Querious::Substrait::SubstraitPlan.from_protobuf(wire)
+    # reparsed.relations[0].root.not_nil!.names # => ["answer"]
+    # ```
     class SubstraitPlan
+      # Substrait specification and producer version metadata.
       getter version : Version
+
+      # Extension YAML URIs / URNs referenced by `#extensions`.
       getter extension_uris : Array(SimpleExtensionURI)
+
+      # Extension declarations (functions, custom types, and type variations) used by `#relations`.
       getter extensions : Array(SimpleExtensionDeclaration)
+
+      # Top-level relation trees contained in this plan.
       getter relations : Array(PlanRel)
+
+      # Expected `google.protobuf.Any` type URLs declared on `substrait.Plan.expected_type_urls`.
       getter expected_type_urls : Array(String)
+
+      # Type URL of `advanced_extensions.enhancement`, or `nil` if no enhancement is attached.
       property enhancement_type_url : String?
+
+      # Raw protobuf payload of `advanced_extensions.enhancement`, or `nil` if no enhancement is attached.
       property enhancement_value : Bytes?
+
+      # Optimization hints attached under `advanced_extensions.optimizations`.
       property optimizations : Array(ProtoAny)
 
+      # Creates a `SubstraitPlan` message with the given version, extensions, relations, and optional advanced extensions.
       def initialize(
         @version : Version = Version.new,
         @extension_uris : Array(SimpleExtensionURI) = EMPTY_URIS,
@@ -2666,6 +3605,8 @@ module Querious
       )
       end
 
+      # Returns an `AdvancedExtension` view over `#optimizations`, `#enhancement_type_url`,
+      # and `#enhancement_value`, or `nil` when none are set.
       def advanced_extensions : AdvancedExtension?
         return nil if @enhancement_type_url.nil? && @enhancement_value.nil? && @optimizations.empty?
         enh = if @enhancement_type_url || @enhancement_value
@@ -2676,6 +3617,8 @@ module Querious
         AdvancedExtension.new(@optimizations, enh)
       end
 
+      # Replaces `#optimizations`, `#enhancement_type_url`, and `#enhancement_value` from `ext`
+      # (or clears them when `ext` is `nil`).
       def advanced_extensions=(ext : AdvancedExtension?) : Nil
         if ext
           @optimizations = ext.optimizations
@@ -2703,6 +3646,7 @@ module Querious
         @extensions.compact_map { |ext| ext.extension_type.try(&.name) }
       end
 
+      # :nodoc:
       def encode_to(w : FastWriterRef) : Nil
         @extension_uris.each { |u| w.write_message(8) { u.encode_to(w) } }
         @extensions.each { |e| w.write_message(2) { e.encode_to(w) } }
@@ -2727,11 +3671,21 @@ module Querious
       end
 
       # Encodes this `SubstraitPlan` into Substrait Protobuf v3 wire bytes.
+      #
+      # ```
+      # bytes = plan_msg.to_protobuf
+      # reparsed = Querious::Substrait::SubstraitPlan.from_protobuf(bytes)
+      # ```
       def to_protobuf : Bytes
         ::Protobuf.encode_fast { |w| encode_to(w) }
       end
 
       # Decodes Substrait Protobuf v3 wire bytes into an inspectable `SubstraitPlan`.
+      #
+      # ```
+      # plan_msg = Querious::Substrait::SubstraitPlan.from_protobuf(wire_bytes)
+      # plan_msg.version.minor_number # => 63_u32
+      # ```
       def self.from_protobuf(bytes : Bytes) : SubstraitPlan
         version = Version.new(0_u32, 0_u32, 0_u32, "", "")
         uris : Array(SimpleExtensionURI)? = nil
@@ -2783,6 +3737,16 @@ module Querious
 
     # Bidirectional converter between `Querious::LogicalPlan` trees and
     # Substrait Protobuf v3 `SubstraitPlan` messages / wire bytes.
+    #
+    # ```
+    # session = Querious::Session.new
+    # logical = session.sql("SELECT 40 + 2 AS answer").build
+    #
+    # msg = Querious::Substrait::Codec.to_plan_message(logical)
+    # bytes = Querious::Substrait::Codec.encode(logical)
+    # restored = Querious::Substrait::Codec.decode(bytes, session)
+    # restored_from_msg = Querious::Substrait::Codec.from_plan_message(msg, session)
+    # ```
     class Codec
       # Encodes a `LogicalPlan` into an inspectable `SubstraitPlan`.
       def self.to_plan_message(plan : LogicalPlan) : SubstraitPlan
@@ -4582,27 +5546,59 @@ module Querious
     # ------------------------------------------------------------------
 
     # Converts a `Querious::LogicalPlan` into an inspectable `SubstraitPlan` message.
+    #
+    # ```
+    # session = Querious::Session.new
+    # plan = session.sql("SELECT 1 + 2 AS answer").build
+    # msg = Querious::Substrait.to_plan_message(plan)
+    # msg.function_names # => ["add"]
+    # ```
     def self.to_plan_message(plan : LogicalPlan) : SubstraitPlan
       Codec.to_plan_message(plan)
     end
 
     # Builds `builder` and converts its `LogicalPlan` into a `SubstraitPlan` message.
+    #
+    # ```
+    # session = Querious::Session.new
+    # msg = Querious::Substrait.to_plan_message(session.sql("SELECT 1 + 2 AS answer"))
+    # msg.relations.size # => 1
+    # ```
     def self.to_plan_message(builder : LogicalPlanBuilder) : SubstraitPlan
       Codec.to_plan_message(builder.build)
     end
 
     # Serializes a `Querious::LogicalPlan` into Substrait Protobuf wire bytes.
+    #
+    # ```
+    # session = Querious::Session.new
+    # plan = session.sql("SELECT 1 + 2 AS answer").build
+    # wire = Querious::Substrait.to_bytes(plan)
+    # ```
     def self.to_bytes(plan : LogicalPlan) : Bytes
       Codec.encode(plan)
     end
 
     # Builds `builder` and serializes its `LogicalPlan` into Substrait Protobuf wire bytes.
+    #
+    # ```
+    # session = Querious::Session.new
+    # wire = Querious::Substrait.to_bytes(session.sql("SELECT 1 + 2 AS answer"))
+    # ```
     def self.to_bytes(builder : LogicalPlanBuilder) : Bytes
       Codec.encode(builder.build)
     end
 
     # Deserializes Substrait Protobuf wire bytes into a `Querious::LogicalPlan`
     # resolved against tables and UDFs registered on `session`.
+    #
+    # ```
+    # session = Querious::Session.new
+    # wire = Querious::Substrait.to_bytes(session.sql("SELECT 1 + 2 AS answer"))
+    # restored = Querious::Substrait.from_bytes(wire, session)
+    # batches = session.collect(restored)
+    # batches.each(&.release)
+    # ```
     def self.from_bytes(bytes : Bytes, session : Session) : LogicalPlan
       Codec.decode(bytes, session)
     end
