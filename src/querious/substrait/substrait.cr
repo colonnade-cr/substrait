@@ -4093,6 +4093,9 @@ module Querious
               bool_type
             ).as(Expression)
           end
+          if filter = plan.filter
+            conjuncts << encode_expr(filter, plan.filter_schema)
+          end
 
           join_expr = conjuncts[0]
           if conjuncts.size > 1
@@ -5199,13 +5202,19 @@ module Querious
             extract_equi_join_pairs(expr, left, right, left_width, on_pairs, residual)
           end
 
-          raise UnsupportedError.new("Substrait JoinRel requires at least one equi-join condition") if on_pairs.empty?
-
-          joined : LogicalPlan = Plan::Join.new(left, right, on_pairs, jtype)
-
-          residual.each do |res_expr|
-            joined = Plan::Filter.new(joined, decode_expr(res_expr, joined.schema))
+          if on_pairs.empty? && residual.empty?
+            raise UnsupportedError.new("Substrait JoinRel requires a join condition")
           end
+
+          # A placeholder filter lets the join name its columns before the real one is decoded.
+          placeholder = LiteralExpr.new(ScalarValue.from(true)) unless residual.empty?
+          join = Plan::Join.new(left, right, on_pairs, jtype, filter: placeholder)
+          unless residual.empty?
+            schema = join.filter_schema
+            filter = LogicalExpr.combine_conjuncts(residual.map { |e| decode_expr(e, schema) })
+            join = Plan::Join.new(left, right, on_pairs, jtype, filter: filter)
+          end
+          joined : LogicalPlan = join
           if pf = rel.post_join_filter
             joined = Plan::Filter.new(joined, decode_expr(pf, joined.schema))
           end

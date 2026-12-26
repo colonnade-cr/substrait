@@ -275,6 +275,22 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
           j_decoded = Querious::Substrait.from_bytes(j_bytes, session)
           assert_plans_execute_identically(session, j_plan, j_decoded)
         end
+
+        # Join predicates other than equality must survive too.
+        {
+          "SELECT u.id, o.total FROM analytics.users u LEFT JOIN analytics.orders o ON u.id = o.user_id AND o.total > u.id * 30 ORDER BY id, total"         => 3,
+          "SELECT u.id, o.total FROM analytics.users u FULL JOIN analytics.orders o ON u.id = o.user_id AND o.total > u.id * 30 ORDER BY id, total"         => 5,
+          "SELECT u.id FROM analytics.users u LEFT JOIN analytics.orders o ON o.total < u.id ORDER BY id"                                                   => 3,
+          "SELECT id FROM analytics.users u WHERE EXISTS (SELECT 1 FROM analytics.orders o WHERE o.user_id = u.id AND o.total > u.id * 30) ORDER BY id"     => 1,
+          "SELECT id FROM analytics.users u WHERE NOT EXISTS (SELECT 1 FROM analytics.orders o WHERE o.user_id = u.id AND o.total > u.id * 30) ORDER BY id" => 2,
+        }.each do |filter_sql, count|
+          filter_plan = session.sql(filter_sql).build
+          round_tripped = Querious::Substrait.from_bytes(Querious::Substrait.to_bytes(filter_plan), session)
+          assert_plans_execute_identically(session, filter_plan, round_tripped)
+          batches = session.collect(round_tripped)
+          batches.sum(&.row_count).should eq(count)
+          batches.each(&.release)
+        end
       ensure
         u_tbl.release
         o_tbl.release
