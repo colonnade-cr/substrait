@@ -1,5 +1,5 @@
 require "json"
-require "../src/querious-substrait"
+require "../src/colonnade-substrait"
 
 module BenchHarness
   record Result,
@@ -96,7 +96,7 @@ results = [] of BenchHarness::Result
 pool = C::MemoryPool.new
 
 begin
-  session = Querious::Session.new(Querious::RuntimeEnv.new(memory_pool: pool))
+  session = Colonnade::Session.new(Colonnade::RuntimeEnv.new(memory_pool: pool))
   schema = C::Schema.new([
     C::Field.new("ts", C::DataType.timestamp(C::TimeUnit::Nanosecond, "UTC"), nullable: false),
     C::Field.new("service", C::DataType.utf8_view, nullable: true),
@@ -138,15 +138,15 @@ begin
     SQL
 
     plan = session.sql(sql).build
-    serialized = Querious::Substrait.to_bytes(plan)
+    serialized = Colonnade::Substrait.to_bytes(plan)
 
     results << BenchHarness.run("substrait_serialize_plan", 1_i64, "plans/s", warmup: 2, iterations: 15, reps: 200) do
-      bytes = Querious::Substrait.to_bytes(plan)
+      bytes = Colonnade::Substrait.to_bytes(plan)
       bytes.size.to_i64
     end
 
     results << BenchHarness.run("substrait_deserialize_plan", 1_i64, "plans/s", warmup: 2, iterations: 15, reps: 200) do
-      decoded = Querious::Substrait.from_bytes(serialized, session)
+      decoded = Colonnade::Substrait.from_bytes(serialized, session)
       decoded.schema.size.to_i64
     end
   ensure
@@ -154,10 +154,10 @@ begin
   end
 
   if pool.used_bytes != 0_i64 || pool.live_allocations != 0_i64
-    raise "Memory leak detected in querious-substrait benchmark: used_bytes=#{pool.used_bytes}, live_allocations=#{pool.live_allocations}"
+    raise "Memory leak detected in colonnade-substrait benchmark: used_bytes=#{pool.used_bytes}, live_allocations=#{pool.live_allocations}"
   end
 ensure
   pool.trim_cache
 end
 
-BenchHarness.emit("querious-substrait", results, json_mode)
+BenchHarness.emit("colonnade-substrait", results, json_mode)

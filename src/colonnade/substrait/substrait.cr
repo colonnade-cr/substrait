@@ -1,7 +1,7 @@
-require "querious-engine"
+require "colonnade-engine"
 require "protobuf"
 
-module Querious
+module Colonnade
   # Official Substrait Protobuf v3 Plan Serialization & Deserialization.
   #
   # Wire format conforms to official Substrait `.proto` definitions:
@@ -13,13 +13,13 @@ module Querious
   #   `AggregateFunction`, `SortField`, `MaskExpression`)
   #
   # ```
-  # require "querious-substrait"
+  # require "colonnade-substrait"
   #
-  # session = Querious::Session.new
+  # session = Colonnade::Session.new
   # plan = session.sql("SELECT 1 + 2 AS answer")
   #
-  # wire_bytes = Querious::Substrait.to_bytes(plan)
-  # restored = Querious::Substrait.from_bytes(wire_bytes, session)
+  # wire_bytes = Colonnade::Substrait.to_bytes(plan)
+  # restored = Colonnade::Substrait.from_bytes(wire_bytes, session)
   # batches = session.collect(restored)
   # batches.each(&.release)
   # ```
@@ -34,7 +34,7 @@ module Querious
     SPEC_PATCH = 0_u32
 
     # Default producer identifier string written to `Version#producer`.
-    PRODUCER = "querious-0.1.0"
+    PRODUCER = "colonnade-0.1.0"
 
     # Official Substrait extension YAML URI for comparison scalar functions (e.g., `equal`, `lt`, `is_null`).
     URI_COMPARISON = "https://github.com/substrait-io/substrait/blob/main/extensions/functions_comparison.yaml"
@@ -54,11 +54,11 @@ module Querious
     # Official Substrait extension YAML URI for window functions (`row_number`, `rank`, `dense_rank`, `lag`, `lead`).
     URI_WINDOW_FNS = "https://github.com/substrait-io/substrait/blob/main/extensions/functions_window.yaml"
 
-    # Extension URN used by Querious to declare custom Arrow types (unsigned integers, durations, non-UTC timestamps, null).
-    URI_QUERIOUS_TYPES = "urn:querious:types"
+    # Extension URN used by Colonnade to declare custom Arrow types (unsigned integers, durations, non-UTC timestamps, null).
+    URI_COLONNADE_TYPES = "urn:colonnade:types"
 
-    # Extension URN used by Querious to declare session-registered scalar UDFs and pattern-matching operators.
-    URI_QUERIOUS_UDFS = "urn:querious:udfs"
+    # Extension URN used by Colonnade to declare session-registered scalar UDFs and pattern-matching operators.
+    URI_COLONNADE_UDFS = "urn:colonnade:udfs"
 
     # ------------------------------------------------------------------
     # Protobuf Wire Compatibility Wrappers (delegating to `::Protobuf`)
@@ -127,11 +127,11 @@ module Querious
     # Substrait specification version metadata embedded in `substrait.Plan`.
     #
     # ```
-    # version = Querious::Substrait::Version.new
+    # version = Colonnade::Substrait::Version.new
     # wire = version.to_proto
-    # decoded = Querious::Substrait::Version.from_proto(wire)
+    # decoded = Colonnade::Substrait::Version.from_proto(wire)
     # decoded.minor_number # => 63_u32
-    # decoded.producer     # => "querious-0.1.0"
+    # decoded.producer     # => "colonnade-0.1.0"
     # ```
     struct Version
       # Substrait specification major version number.
@@ -149,7 +149,7 @@ module Querious
       # Human-readable identifier of the system that produced the plan.
       getter producer : String
 
-      # Creates a `Version` header, defaulting to Querious's targeted Substrait spec version.
+      # Creates a `Version` header, defaulting to Colonnade's targeted Substrait spec version.
       def initialize(
         @major_number : UInt32 = SPEC_MAJOR,
         @minor_number : UInt32 = SPEC_MINOR,
@@ -202,8 +202,8 @@ module Querious
     # Maps a numeric `extension_uri_anchor` to a Substrait extension YAML URI or URN.
     #
     # ```
-    # ext_uri = Querious::Substrait::SimpleExtensionURI.new(1_u32, Querious::Substrait::URI_ARITHMETIC)
-    # decoded = Querious::Substrait::SimpleExtensionURI.from_proto(ext_uri.to_proto)
+    # ext_uri = Colonnade::Substrait::SimpleExtensionURI.new(1_u32, Colonnade::Substrait::URI_ARITHMETIC)
+    # decoded = Colonnade::Substrait::SimpleExtensionURI.from_proto(ext_uri.to_proto)
     # decoded.extension_uri_anchor # => 1_u32
     # ```
     struct SimpleExtensionURI
@@ -399,8 +399,8 @@ module Querious
     # in `SubstraitPlan#extensions`.
     #
     # ```
-    # fn_decl = Querious::Substrait::SimpleExtensionDeclaration.for_function(1_u32, 10_u32, "add")
-    # ty_decl = Querious::Substrait::SimpleExtensionDeclaration.for_type(2_u32, 11_u32, "u64")
+    # fn_decl = Colonnade::Substrait::SimpleExtensionDeclaration.for_function(1_u32, 10_u32, "add")
+    # ty_decl = Colonnade::Substrait::SimpleExtensionDeclaration.for_type(2_u32, 11_u32, "u64")
     # fn_decl.extension_function.not_nil!.name # => "add"
     # ty_decl.extension_type.not_nil!.name     # => "u64"
     # ```
@@ -473,8 +473,8 @@ module Querious
     # Minimal representation of `google.protobuf.Any`, pairing a `type_url` with raw serialized protobuf `value` bytes.
     #
     # ```
-    # any = Querious::Substrait::ProtoAny.new("type.googleapis.com/my.Hint", Bytes[1, 2, 3])
-    # decoded = Querious::Substrait::ProtoAny.from_proto(any.to_proto)
+    # any = Colonnade::Substrait::ProtoAny.new("type.googleapis.com/my.Hint", Bytes[1, 2, 3])
+    # decoded = Colonnade::Substrait::ProtoAny.from_proto(any.to_proto)
     # decoded.type_url # => "type.googleapis.com/my.Hint"
     # ```
     struct ProtoAny
@@ -522,10 +522,10 @@ module Querious
     # Substrait `AdvancedExtension` carrying optional consumer `optimizations` hints and a semantic `enhancement` payload.
     #
     # ```
-    # hint = Querious::Substrait::ProtoAny.new("type.googleapis.com/custom.Hint", Bytes[0x01])
-    # enh = Querious::Substrait::ProtoAny.new("type.googleapis.com/custom.Meta", Bytes[0x02])
-    # ext = Querious::Substrait::AdvancedExtension.new([hint], enh)
-    # decoded = Querious::Substrait::AdvancedExtension.from_proto(ext.to_proto)
+    # hint = Colonnade::Substrait::ProtoAny.new("type.googleapis.com/custom.Hint", Bytes[0x01])
+    # enh = Colonnade::Substrait::ProtoAny.new("type.googleapis.com/custom.Meta", Bytes[0x02])
+    # ext = Colonnade::Substrait::AdvancedExtension.new([hint], enh)
+    # decoded = Colonnade::Substrait::AdvancedExtension.from_proto(ext.to_proto)
     # decoded.optimizations.size # => 1
     # ```
     struct AdvancedExtension
@@ -652,18 +652,18 @@ module Querious
     # Substrait data type descriptor corresponding to `substrait.Type`.
     #
     # ```
-    # i64 = Querious::Substrait::SubstraitType.new(
-    #   Querious::Substrait::TypeTag::I64,
-    #   nullability: Querious::Substrait::Nullability::Required
+    # i64 = Colonnade::Substrait::SubstraitType.new(
+    #   Colonnade::Substrait::TypeTag::I64,
+    #   nullability: Colonnade::Substrait::Nullability::Required
     # )
     # i64.nullable? # => false
     #
-    # dec = Querious::Substrait::SubstraitType.new(
-    #   Querious::Substrait::TypeTag::Decimal,
+    # dec = Colonnade::Substrait::SubstraitType.new(
+    #   Colonnade::Substrait::TypeTag::Decimal,
     #   precision: 10,
     #   scale: 2
     # )
-    # decoded = Querious::Substrait::SubstraitType.from_proto(dec.to_proto)
+    # decoded = Colonnade::Substrait::SubstraitType.from_proto(dec.to_proto)
     # decoded.precision # => 10
     # ```
     class SubstraitType
@@ -925,14 +925,14 @@ module Querious
     # (`substrait.NamedStruct`).
     #
     # ```
-    # schema = Querious::Substrait::NamedStruct.new(
+    # schema = Colonnade::Substrait::NamedStruct.new(
     #   names: ["id", "region"],
     #   struct_types: [
-    #     Querious::Substrait::SubstraitType.new(Querious::Substrait::TypeTag::I64),
-    #     Querious::Substrait::SubstraitType.new(Querious::Substrait::TypeTag::String),
+    #     Colonnade::Substrait::SubstraitType.new(Colonnade::Substrait::TypeTag::I64),
+    #     Colonnade::Substrait::SubstraitType.new(Colonnade::Substrait::TypeTag::String),
     #   ]
     # )
-    # decoded = Querious::Substrait::NamedStruct.from_proto(schema.to_proto)
+    # decoded = Colonnade::Substrait::NamedStruct.from_proto(schema.to_proto)
     # decoded.names # => ["id", "region"]
     # ```
     struct NamedStruct
@@ -1009,8 +1009,8 @@ module Querious
     # indices from the base table schema (`substrait.Expression.MaskExpression`).
     #
     # ```
-    # mask = Querious::Substrait::MaskExpression.new([0, 2])
-    # decoded = Querious::Substrait::MaskExpression.from_proto(mask.to_proto)
+    # mask = Colonnade::Substrait::MaskExpression.new([0, 2])
+    # decoded = Colonnade::Substrait::MaskExpression.from_proto(mask.to_proto)
     # decoded.fields # => [0, 2]
     # ```
     struct MaskExpression
@@ -1190,10 +1190,10 @@ module Querious
     # field tag and can be decoded polymorphically via `Expression.from_proto`.
     #
     # ```
-    # lit = Querious::Substrait::LiteralExpression.new(Querious::Substrait::LiteralKind::I64, 42_i64)
+    # lit = Colonnade::Substrait::LiteralExpression.new(Colonnade::Substrait::LiteralKind::I64, 42_i64)
     # bytes = lit.to_proto
-    # decoded = Querious::Substrait::Expression.from_proto(bytes)
-    # decoded.as(Querious::Substrait::LiteralExpression).value # => 42_i64
+    # decoded = Colonnade::Substrait::Expression.from_proto(bytes)
+    # decoded.as(Colonnade::Substrait::LiteralExpression).value # => 42_i64
     # ```
     abstract class Expression
       # :nodoc:
@@ -1223,7 +1223,7 @@ module Querious
 
       # Decodes a concrete `Expression` subclass from Protobuf v3 wire bytes.
       #
-      # Raises `Querious::UnsupportedError` if the encoded expression variant is
+      # Raises `Colonnade::UnsupportedError` if the encoded expression variant is
       # empty or unsupported.
       def self.from_proto(bytes : Bytes) : Expression
         decode_from(SliceReader.new(bytes))
@@ -1233,13 +1233,13 @@ module Querious
     # Constant literal expression (`substrait.Expression.Literal`).
     #
     # ```
-    # str_lit = Querious::Substrait::LiteralExpression.new(
-    #   Querious::Substrait::LiteralKind::String,
+    # str_lit = Colonnade::Substrait::LiteralExpression.new(
+    #   Colonnade::Substrait::LiteralKind::String,
     #   "east"
     # )
-    # null_i64 = Querious::Substrait::LiteralExpression.new(
-    #   Querious::Substrait::LiteralKind::Null,
-    #   null_type: Querious::Substrait::SubstraitType.new(Querious::Substrait::TypeTag::I64),
+    # null_i64 = Colonnade::Substrait::LiteralExpression.new(
+    #   Colonnade::Substrait::LiteralKind::Null,
+    #   null_type: Colonnade::Substrait::SubstraitType.new(Colonnade::Substrait::TypeTag::I64),
     #   nullable: true
     # )
     # ```
@@ -1327,7 +1327,7 @@ module Querious
             w.write_message(33) do
               w.write_uint32_field(1, @type_reference)
               w.write_message(2) do
-                w.write_string_field(1, "urn:querious:uint")
+                w.write_string_field(1, "urn:colonnade:uint")
                 w.write_message(2) do
                   w.write_varint_field(1, @value.as(UInt64))
                 end
@@ -1575,8 +1575,8 @@ module Querious
     # (`substrait.Expression.FieldReference`).
     #
     # ```
-    # col0 = Querious::Substrait::FieldReferenceExpression.new(0)
-    # outer_col = Querious::Substrait::FieldReferenceExpression.new(
+    # col0 = Colonnade::Substrait::FieldReferenceExpression.new(0)
+    # outer_col = Colonnade::Substrait::FieldReferenceExpression.new(
     #   2,
     #   root_reference: false,
     #   outer_reference_steps: 1_u32
@@ -1679,11 +1679,11 @@ module Querious
     # `substrait.Expression.SingularOrList`.
     #
     # ```
-    # in_list = Querious::Substrait::SingularOrListExpression.new(
-    #   Querious::Substrait::FieldReferenceExpression.new(0),
+    # in_list = Colonnade::Substrait::SingularOrListExpression.new(
+    #   Colonnade::Substrait::FieldReferenceExpression.new(0),
     #   [
-    #     Querious::Substrait::LiteralExpression.new(Querious::Substrait::LiteralKind::I64, 1_i64).as(Querious::Substrait::Expression),
-    #     Querious::Substrait::LiteralExpression.new(Querious::Substrait::LiteralKind::I64, 2_i64).as(Querious::Substrait::Expression),
+    #     Colonnade::Substrait::LiteralExpression.new(Colonnade::Substrait::LiteralKind::I64, 1_i64).as(Colonnade::Substrait::Expression),
+    #     Colonnade::Substrait::LiteralExpression.new(Colonnade::Substrait::LiteralKind::I64, 2_i64).as(Colonnade::Substrait::Expression),
     #   ]
     # )
     # in_list.options.size # => 2
@@ -1787,15 +1787,15 @@ module Querious
     # Scalar function invocation expression (`substrait.Expression.ScalarFunction`).
     #
     # ```
-    # fn_expr = Querious::Substrait::ScalarFunctionExpression.new(
+    # fn_expr = Colonnade::Substrait::ScalarFunctionExpression.new(
     #   function_reference: 1_u32,
     #   arguments: [
-    #     Querious::Substrait::FunctionArgument.new(value: Querious::Substrait::FieldReferenceExpression.new(0)),
-    #     Querious::Substrait::FunctionArgument.new(
-    #       value: Querious::Substrait::LiteralExpression.new(Querious::Substrait::LiteralKind::I64, 10_i64)
+    #     Colonnade::Substrait::FunctionArgument.new(value: Colonnade::Substrait::FieldReferenceExpression.new(0)),
+    #     Colonnade::Substrait::FunctionArgument.new(
+    #       value: Colonnade::Substrait::LiteralExpression.new(Colonnade::Substrait::LiteralKind::I64, 10_i64)
     #     ),
     #   ],
-    #   output_type: Querious::Substrait::SubstraitType.new(Querious::Substrait::TypeTag::I64)
+    #   output_type: Colonnade::Substrait::SubstraitType.new(Colonnade::Substrait::TypeTag::I64)
     # )
     # fn_expr.arguments.size # => 2
     # ```
@@ -1862,12 +1862,12 @@ module Querious
     # Type cast expression (`substrait.Expression.Cast`).
     #
     # ```
-    # cast = Querious::Substrait::CastExpression.new(
-    #   target_type: Querious::Substrait::SubstraitType.new(Querious::Substrait::TypeTag::FP64),
-    #   input: Querious::Substrait::FieldReferenceExpression.new(0),
-    #   failure_behavior: Querious::Substrait::FailureBehavior::ThrowException
+    # cast = Colonnade::Substrait::CastExpression.new(
+    #   target_type: Colonnade::Substrait::SubstraitType.new(Colonnade::Substrait::TypeTag::FP64),
+    #   input: Colonnade::Substrait::FieldReferenceExpression.new(0),
+    #   failure_behavior: Colonnade::Substrait::FailureBehavior::ThrowException
     # )
-    # cast.target_type.tag # => Querious::Substrait::TypeTag::FP64
+    # cast.target_type.tag # => Colonnade::Substrait::TypeTag::FP64
     # ```
     class CastExpression < Expression
       # Destination `SubstraitType` to convert `#input` into.
@@ -1973,12 +1973,12 @@ module Querious
     # (`substrait.Expression.IfThen`).
     #
     # ```
-    # clause = Querious::Substrait::IfClause.new(
-    #   Querious::Substrait::FieldReferenceExpression.new(0),
-    #   Querious::Substrait::LiteralExpression.new(Querious::Substrait::LiteralKind::String, "yes")
+    # clause = Colonnade::Substrait::IfClause.new(
+    #   Colonnade::Substrait::FieldReferenceExpression.new(0),
+    #   Colonnade::Substrait::LiteralExpression.new(Colonnade::Substrait::LiteralKind::String, "yes")
     # )
-    # fallback = Querious::Substrait::LiteralExpression.new(Querious::Substrait::LiteralKind::String, "no")
-    # expr = Querious::Substrait::IfThenExpression.new([clause], fallback)
+    # fallback = Colonnade::Substrait::LiteralExpression.new(Colonnade::Substrait::LiteralKind::String, "no")
+    # expr = Colonnade::Substrait::IfThenExpression.new([clause], fallback)
     # expr.ifs.size # => 1
     # ```
     class IfThenExpression < Expression
@@ -2025,12 +2025,12 @@ module Querious
     # Ordering key pairing an `Expression` with a `SortDirection` (`substrait.SortField`).
     #
     # ```
-    # sf = Querious::Substrait::SortField.new(
-    #   Querious::Substrait::FieldReferenceExpression.new(0),
-    #   Querious::Substrait::SortDirection::DescNullsLast
+    # sf = Colonnade::Substrait::SortField.new(
+    #   Colonnade::Substrait::FieldReferenceExpression.new(0),
+    #   Colonnade::Substrait::SortDirection::DescNullsLast
     # )
-    # decoded = Querious::Substrait::SortField.from_proto(sf.to_proto)
-    # decoded.direction # => Querious::Substrait::SortDirection::DescNullsLast
+    # decoded = Colonnade::Substrait::SortField.from_proto(sf.to_proto)
+    # decoded.direction # => Colonnade::Substrait::SortDirection::DescNullsLast
     # ```
     struct SortField
       # Expression whose evaluated value determines the sort order.
@@ -2077,15 +2077,15 @@ module Querious
     # Aggregate function invocation used inside `AggregateMeasure` (`substrait.AggregateFunction`).
     #
     # ```
-    # sum_fn = Querious::Substrait::AggregateFunction.new(
+    # sum_fn = Colonnade::Substrait::AggregateFunction.new(
     #   function_reference: 1_u32,
     #   arguments: [
-    #     Querious::Substrait::FunctionArgument.new(value: Querious::Substrait::FieldReferenceExpression.new(2)),
+    #     Colonnade::Substrait::FunctionArgument.new(value: Colonnade::Substrait::FieldReferenceExpression.new(2)),
     #   ],
-    #   phase: Querious::Substrait::AggregationPhase::InitialToResult,
-    #   output_type: Querious::Substrait::SubstraitType.new(Querious::Substrait::TypeTag::FP64)
+    #   phase: Colonnade::Substrait::AggregationPhase::InitialToResult,
+    #   output_type: Colonnade::Substrait::SubstraitType.new(Colonnade::Substrait::TypeTag::FP64)
     # )
-    # sum_fn.invocation # => Querious::Substrait::AggregationInvocation::All
+    # sum_fn.invocation # => Colonnade::Substrait::AggregationInvocation::All
     # ```
     struct AggregateFunction
       # Anchor referencing an aggregate `ExtensionFunction` in `SubstraitPlan#extensions`.
@@ -2205,10 +2205,10 @@ module Querious
     # indices are emitted in that order (`RelCommon.emit`).
     #
     # ```
-    # direct = Querious::Substrait::RelCommon.direct
+    # direct = Colonnade::Substrait::RelCommon.direct
     # direct.emit_output_mapping # => nil
     #
-    # emit = Querious::Substrait::RelCommon.emit([2, 0])
+    # emit = Colonnade::Substrait::RelCommon.emit([2, 0])
     # emit.emit_output_mapping # => [2, 0]
     # ```
     struct RelCommon
@@ -2483,9 +2483,9 @@ module Querious
     # (`substrait.Expression.WindowFunction.Bound`).
     #
     # ```
-    # lb = Querious::Substrait::WindowBound.new(Querious::Substrait::WindowBoundKind::Preceding, 1_i64)
-    # ub = Querious::Substrait::WindowBound.new(Querious::Substrait::WindowBoundKind::CurrentRow)
-    # decoded = Querious::Substrait::WindowBound.from_proto(lb.to_proto)
+    # lb = Colonnade::Substrait::WindowBound.new(Colonnade::Substrait::WindowBoundKind::Preceding, 1_i64)
+    # ub = Colonnade::Substrait::WindowBound.new(Colonnade::Substrait::WindowBoundKind::CurrentRow)
+    # decoded = Colonnade::Substrait::WindowBound.from_proto(lb.to_proto)
     # decoded.offset # => 1_i64
     # ```
     struct WindowBound
@@ -2555,15 +2555,15 @@ module Querious
     # `PARTITION BY`, `ORDER BY`, and `ROWS`/`RANGE` frame bounds.
     #
     # ```
-    # wf = Querious::Substrait::WindowFunctionExpression.new(
+    # wf = Colonnade::Substrait::WindowFunctionExpression.new(
     #   function_reference: 1_u32,
-    #   partitions: [Querious::Substrait::FieldReferenceExpression.new(0).as(Querious::Substrait::Expression)],
-    #   sorts: [Querious::Substrait::SortField.new(Querious::Substrait::FieldReferenceExpression.new(1))],
-    #   lower_bound: Querious::Substrait::WindowBound.new(Querious::Substrait::WindowBoundKind::Preceding, 1_i64),
-    #   upper_bound: Querious::Substrait::WindowBound.new(Querious::Substrait::WindowBoundKind::CurrentRow),
-    #   bounds_type: Querious::Substrait::WindowBoundsType::Rows
+    #   partitions: [Colonnade::Substrait::FieldReferenceExpression.new(0).as(Colonnade::Substrait::Expression)],
+    #   sorts: [Colonnade::Substrait::SortField.new(Colonnade::Substrait::FieldReferenceExpression.new(1))],
+    #   lower_bound: Colonnade::Substrait::WindowBound.new(Colonnade::Substrait::WindowBoundKind::Preceding, 1_i64),
+    #   upper_bound: Colonnade::Substrait::WindowBound.new(Colonnade::Substrait::WindowBoundKind::CurrentRow),
+    #   bounds_type: Colonnade::Substrait::WindowBoundsType::Rows
     # )
-    # wf.bounds_type # => Querious::Substrait::WindowBoundsType::Rows
+    # wf.bounds_type # => Colonnade::Substrait::WindowBoundsType::Rows
     # ```
     class WindowFunctionExpression < Expression
       # Anchor referencing a window or aggregate `ExtensionFunction` in `SubstraitPlan#extensions`.
@@ -2678,13 +2678,13 @@ module Querious
     # decode polymorphically via `Rel.from_proto`.
     #
     # ```
-    # schema = Querious::Substrait::NamedStruct.new(
+    # schema = Colonnade::Substrait::NamedStruct.new(
     #   ["id"],
-    #   [Querious::Substrait::SubstraitType.new(Querious::Substrait::TypeTag::I64)]
+    #   [Colonnade::Substrait::SubstraitType.new(Colonnade::Substrait::TypeTag::I64)]
     # )
-    # read = Querious::Substrait::ReadRel.new(base_schema: schema, named_table: ["users"])
-    # decoded = Querious::Substrait::Rel.from_proto(read.to_proto)
-    # decoded.as(Querious::Substrait::ReadRel).named_table # => ["users"]
+    # read = Colonnade::Substrait::ReadRel.new(base_schema: schema, named_table: ["users"])
+    # decoded = Colonnade::Substrait::Rel.from_proto(read.to_proto)
+    # decoded.as(Colonnade::Substrait::ReadRel).named_table # => ["users"]
     # ```
     abstract class Rel
       # Common relation metadata controlling output column emission (`Direct` or `Emit`).
@@ -2723,7 +2723,7 @@ module Querious
 
       # Decodes a concrete `Rel` subclass from Protobuf v3 wire bytes.
       #
-      # Raises `Querious::UnsupportedError` if the encoded relation variant is empty or unsupported.
+      # Raises `Colonnade::UnsupportedError` if the encoded relation variant is empty or unsupported.
       def self.from_proto(bytes : Bytes) : Rel
         decode_from(SliceReader.new(bytes))
       end
@@ -2733,11 +2733,11 @@ module Querious
     # corresponding to `substrait.SetRel`.
     #
     # ```
-    # set_rel = Querious::Substrait::SetRel.new(
+    # set_rel = Colonnade::Substrait::SetRel.new(
     #   [left_rel, right_rel],
-    #   Querious::Substrait::SubstraitSetOp::UnionAll
+    #   Colonnade::Substrait::SubstraitSetOp::UnionAll
     # )
-    # set_rel.op # => Querious::Substrait::SubstraitSetOp::UnionAll
+    # set_rel.op # => Colonnade::Substrait::SubstraitSetOp::UnionAll
     # ```
     class SetRel < Rel
       # Input relations combined by `#op` (at least two).
@@ -2786,7 +2786,7 @@ module Querious
     # Cartesian product relation (`CROSS JOIN`) corresponding to `substrait.CrossRel`.
     #
     # ```
-    # cross = Querious::Substrait::CrossRel.new(left_rel, right_rel)
+    # cross = Colonnade::Substrait::CrossRel.new(left_rel, right_rel)
     # ```
     class CrossRel < Rel
       # Left-hand input relation.
@@ -2843,17 +2843,17 @@ module Querious
     # and column `#projection` masks.
     #
     # ```
-    # base = Querious::Substrait::NamedStruct.new(
+    # base = Colonnade::Substrait::NamedStruct.new(
     #   ["id", "region"],
     #   [
-    #     Querious::Substrait::SubstraitType.new(Querious::Substrait::TypeTag::I64),
-    #     Querious::Substrait::SubstraitType.new(Querious::Substrait::TypeTag::String),
+    #     Colonnade::Substrait::SubstraitType.new(Colonnade::Substrait::TypeTag::I64),
+    #     Colonnade::Substrait::SubstraitType.new(Colonnade::Substrait::TypeTag::String),
     #   ]
     # )
-    # read = Querious::Substrait::ReadRel.new(
+    # read = Colonnade::Substrait::ReadRel.new(
     #   base_schema: base,
     #   named_table: ["main", "sales"],
-    #   projection: Querious::Substrait::MaskExpression.new([1])
+    #   projection: Colonnade::Substrait::MaskExpression.new([1])
     # )
     # read.named_table # => ["main", "sales"]
     # ```
@@ -2967,7 +2967,7 @@ module Querious
     # Row-filtering relation (`WHERE` / `HAVING`) corresponding to `substrait.FilterRel`.
     #
     # ```
-    # filter = Querious::Substrait::FilterRel.new(read_rel, predicate_expr)
+    # filter = Colonnade::Substrait::FilterRel.new(read_rel, predicate_expr)
     # ```
     class FilterRel < Rel
       # Child input relation whose rows are filtered.
@@ -3022,7 +3022,7 @@ module Querious
     # legacy integer fields and v0.63 expression fields. A `#count` of `-1` indicates no limit.
     #
     # ```
-    # fetch = Querious::Substrait::FetchRel.new(read_rel, offset: 10_i64, count: 25_i64)
+    # fetch = Colonnade::Substrait::FetchRel.new(read_rel, offset: 10_i64, count: 25_i64)
     # fetch.offset # => 10_i64
     # fetch.count  # => 25_i64
     # ```
@@ -3114,15 +3114,15 @@ module Querious
     # `substrait.AggregateRel`.
     #
     # ```
-    # grouping = Querious::Substrait::AggregateGrouping.new(expression_references: [0])
-    # measure = Querious::Substrait::AggregateMeasure.new(
-    #   Querious::Substrait::AggregateFunction.new(1_u32)
+    # grouping = Colonnade::Substrait::AggregateGrouping.new(expression_references: [0])
+    # measure = Colonnade::Substrait::AggregateMeasure.new(
+    #   Colonnade::Substrait::AggregateFunction.new(1_u32)
     # )
-    # agg = Querious::Substrait::AggregateRel.new(
+    # agg = Colonnade::Substrait::AggregateRel.new(
     #   input: read_rel,
     #   groupings: [grouping],
     #   measures: [measure],
-    #   grouping_expressions: [Querious::Substrait::FieldReferenceExpression.new(0).as(Querious::Substrait::Expression)]
+    #   grouping_expressions: [Colonnade::Substrait::FieldReferenceExpression.new(0).as(Colonnade::Substrait::Expression)]
     # )
     # agg.measures.size # => 1
     # ```
@@ -3250,9 +3250,9 @@ module Querious
     # Ordering relation (`ORDER BY`) corresponding to `substrait.SortRel`.
     #
     # ```
-    # sort = Querious::Substrait::SortRel.new(
+    # sort = Colonnade::Substrait::SortRel.new(
     #   read_rel,
-    #   [Querious::Substrait::SortField.new(Querious::Substrait::FieldReferenceExpression.new(0))]
+    #   [Colonnade::Substrait::SortField.new(Colonnade::Substrait::FieldReferenceExpression.new(0))]
     # )
     # ```
     class SortRel < Rel
@@ -3302,13 +3302,13 @@ module Querious
     # corresponding to `substrait.JoinRel`.
     #
     # ```
-    # join = Querious::Substrait::JoinRel.new(
+    # join = Colonnade::Substrait::JoinRel.new(
     #   left: left_rel,
     #   right: right_rel,
     #   expression: eq_expr,
-    #   join_type: Querious::Substrait::SubstraitJoinType::Left
+    #   join_type: Colonnade::Substrait::SubstraitJoinType::Left
     # )
-    # join.join_type # => Querious::Substrait::SubstraitJoinType::Left
+    # join.join_type # => Colonnade::Substrait::SubstraitJoinType::Left
     # ```
     class JoinRel < Rel
       # Left-hand input relation.
@@ -3397,10 +3397,10 @@ module Querious
     # `#input`; use `RelCommon.emit` to select only the projected expressions.
     #
     # ```
-    # proj = Querious::Substrait::ProjectRel.new(
+    # proj = Colonnade::Substrait::ProjectRel.new(
     #   input: read_rel,
-    #   expressions: [Querious::Substrait::FieldReferenceExpression.new(0).as(Querious::Substrait::Expression)],
-    #   common: Querious::Substrait::RelCommon.emit([2])
+    #   expressions: [Colonnade::Substrait::FieldReferenceExpression.new(0).as(Colonnade::Substrait::Expression)],
+    #   common: Colonnade::Substrait::RelCommon.emit([2])
     # )
     # ```
     class ProjectRel < Rel
@@ -3450,8 +3450,8 @@ module Querious
     # (`substrait.RelRoot`).
     #
     # ```
-    # root = Querious::Substrait::RelRoot.new(read_rel, ["id", "region"])
-    # decoded = Querious::Substrait::RelRoot.from_proto(root.to_proto)
+    # root = Colonnade::Substrait::RelRoot.new(read_rel, ["id", "region"])
+    # decoded = Colonnade::Substrait::RelRoot.from_proto(root.to_proto)
     # decoded.names # => ["id", "region"]
     # ```
     struct RelRoot
@@ -3503,8 +3503,8 @@ module Querious
     # (`substrait.PlanRel`).
     #
     # ```
-    # root = Querious::Substrait::RelRoot.new(read_rel, ["id"])
-    # plan_rel = Querious::Substrait::PlanRel.new(root: root)
+    # root = Colonnade::Substrait::RelRoot.new(read_rel, ["id"])
+    # plan_rel = Colonnade::Substrait::PlanRel.new(root: root)
     # plan_rel.root.not_nil!.names # => ["id"]
     # ```
     struct PlanRel
@@ -3554,17 +3554,17 @@ module Querious
 
     # Structured inspectable representation of `substrait.Plan`.
     #
-    # Can be produced from any `Querious::LogicalPlan` via `Substrait.to_plan_message`,
+    # Can be produced from any `Colonnade::LogicalPlan` via `Substrait.to_plan_message`,
     # serialized with `#to_protobuf`, and parsed back with `SubstraitPlan.from_protobuf`.
     #
     # ```
-    # session = Querious::Session.new
-    # plan_msg = Querious::Substrait.to_plan_message(session.sql("SELECT 1 + 2 AS answer"))
-    # plan_msg.version.producer # => "querious-0.1.0"
+    # session = Colonnade::Session.new
+    # plan_msg = Colonnade::Substrait.to_plan_message(session.sql("SELECT 1 + 2 AS answer"))
+    # plan_msg.version.producer # => "colonnade-0.1.0"
     # plan_msg.function_names   # => ["add"]
     #
     # wire = plan_msg.to_protobuf
-    # reparsed = Querious::Substrait::SubstraitPlan.from_protobuf(wire)
+    # reparsed = Colonnade::Substrait::SubstraitPlan.from_protobuf(wire)
     # reparsed.relations[0].root.not_nil!.names # => ["answer"]
     # ```
     class SubstraitPlan
@@ -3674,7 +3674,7 @@ module Querious
       #
       # ```
       # bytes = plan_msg.to_protobuf
-      # reparsed = Querious::Substrait::SubstraitPlan.from_protobuf(bytes)
+      # reparsed = Colonnade::Substrait::SubstraitPlan.from_protobuf(bytes)
       # ```
       def to_protobuf : Bytes
         ::Protobuf.encode_fast { |w| encode_to(w) }
@@ -3683,7 +3683,7 @@ module Querious
       # Decodes Substrait Protobuf v3 wire bytes into an inspectable `SubstraitPlan`.
       #
       # ```
-      # plan_msg = Querious::Substrait::SubstraitPlan.from_protobuf(wire_bytes)
+      # plan_msg = Colonnade::Substrait::SubstraitPlan.from_protobuf(wire_bytes)
       # plan_msg.version.minor_number # => 63_u32
       # ```
       def self.from_protobuf(bytes : Bytes) : SubstraitPlan
@@ -3735,17 +3735,17 @@ module Querious
       end
     end
 
-    # Bidirectional converter between `Querious::LogicalPlan` trees and
+    # Bidirectional converter between `Colonnade::LogicalPlan` trees and
     # Substrait Protobuf v3 `SubstraitPlan` messages / wire bytes.
     #
     # ```
-    # session = Querious::Session.new
+    # session = Colonnade::Session.new
     # logical = session.sql("SELECT 40 + 2 AS answer").build
     #
-    # msg = Querious::Substrait::Codec.to_plan_message(logical)
-    # bytes = Querious::Substrait::Codec.encode(logical)
-    # restored = Querious::Substrait::Codec.decode(bytes, session)
-    # restored_from_msg = Querious::Substrait::Codec.from_plan_message(msg, session)
+    # msg = Colonnade::Substrait::Codec.to_plan_message(logical)
+    # bytes = Colonnade::Substrait::Codec.encode(logical)
+    # restored = Colonnade::Substrait::Codec.decode(bytes, session)
+    # restored_from_msg = Colonnade::Substrait::Codec.from_plan_message(msg, session)
     # ```
     class Codec
       # Encodes a `LogicalPlan` into an inspectable `SubstraitPlan`.
@@ -3769,7 +3769,7 @@ module Querious
       end
 
       # ----------------------------------------------------------------
-      # Encoder: Querious::LogicalPlan -> SubstraitPlan
+      # Encoder: Colonnade::LogicalPlan -> SubstraitPlan
       # ----------------------------------------------------------------
       private class Encoder
         @uri_anchors = {} of String => UInt32
@@ -4178,7 +4178,7 @@ module Querious
             else_e = expr.else_expr.try { |e| encode_expr(e, schema) }
             IfThenExpression.new(clauses, else_e)
           when ScalarUdfExpr
-            fn_ref = intern_function(URI_QUERIOUS_UDFS, expr.udf.name.downcase)
+            fn_ref = intern_function(URI_COLONNADE_UDFS, expr.udf.name.downcase)
             args = expr.args.map { |a| FunctionArgument.new(value: encode_expr(a, schema)) }
             out_type = encode_type(expr.data_type(schema), nullable: expr.nullable?(schema))
             ScalarFunctionExpression.new(fn_ref, args, out_type)
@@ -4188,7 +4188,7 @@ module Querious
                       else
                         expr.case_insensitive? ? "ilike" : "like"
                       end
-            fn_ref = intern_function(URI_QUERIOUS_UDFS, fn_name)
+            fn_ref = intern_function(URI_COLONNADE_UDFS, fn_name)
             out_type = encode_type(Arrow::DataType.boolean, nullable: expr.nullable?(schema))
             ScalarFunctionExpression.new(
               fn_ref,
@@ -4267,16 +4267,16 @@ module Querious
           when .int64?
             LiteralExpression.new(LiteralKind::I64, val.as(Int64))
           when .uint8?
-            tref = intern_type(URI_QUERIOUS_TYPES, "u8")
+            tref = intern_type(URI_COLONNADE_TYPES, "u8")
             LiteralExpression.new(LiteralKind::UserDefined, val.as(UInt8).to_u64, type_reference: tref)
           when .uint16?
-            tref = intern_type(URI_QUERIOUS_TYPES, "u16")
+            tref = intern_type(URI_COLONNADE_TYPES, "u16")
             LiteralExpression.new(LiteralKind::UserDefined, val.as(UInt16).to_u64, type_reference: tref)
           when .uint32?
-            tref = intern_type(URI_QUERIOUS_TYPES, "u32")
+            tref = intern_type(URI_COLONNADE_TYPES, "u32")
             LiteralExpression.new(LiteralKind::UserDefined, val.as(UInt32).to_u64, type_reference: tref)
           when .uint64?
-            tref = intern_type(URI_QUERIOUS_TYPES, "u64")
+            tref = intern_type(URI_COLONNADE_TYPES, "u64")
             LiteralExpression.new(LiteralKind::UserDefined, val.as(UInt64), type_reference: tref)
           when .float32?
             LiteralExpression.new(LiteralKind::FP32, val.as(Float32))
@@ -4322,26 +4322,26 @@ module Querious
               if tz == "UTC"
                 SubstraitType.new(TypeTag::PrecisionTimestampTZ, nullability, precision: prec)
               else
-                tref = intern_type(URI_QUERIOUS_TYPES, "timestamp_tz:#{prec}:#{tz}")
+                tref = intern_type(URI_COLONNADE_TYPES, "timestamp_tz:#{prec}:#{tz}")
                 SubstraitType.new(TypeTag::UserDefined, nullability, type_reference: tref)
               end
             else
               SubstraitType.new(TypeTag::PrecisionTimestamp, nullability, precision: prec)
             end
           when .uint8?
-            tref = intern_type(URI_QUERIOUS_TYPES, "u8")
+            tref = intern_type(URI_COLONNADE_TYPES, "u8")
             SubstraitType.new(TypeTag::UserDefined, nullability, type_reference: tref)
           when .uint16?
-            tref = intern_type(URI_QUERIOUS_TYPES, "u16")
+            tref = intern_type(URI_COLONNADE_TYPES, "u16")
             SubstraitType.new(TypeTag::UserDefined, nullability, type_reference: tref)
           when .uint32?
-            tref = intern_type(URI_QUERIOUS_TYPES, "u32")
+            tref = intern_type(URI_COLONNADE_TYPES, "u32")
             SubstraitType.new(TypeTag::UserDefined, nullability, type_reference: tref)
           when .uint64?
-            tref = intern_type(URI_QUERIOUS_TYPES, "u64")
+            tref = intern_type(URI_COLONNADE_TYPES, "u64")
             SubstraitType.new(TypeTag::UserDefined, nullability, type_reference: tref)
           when .null?
-            tref = intern_type(URI_QUERIOUS_TYPES, "null")
+            tref = intern_type(URI_COLONNADE_TYPES, "null")
             SubstraitType.new(TypeTag::UserDefined, Nullability::Nullable, type_reference: tref)
           when .duration?
             unit = dt.time_unit || Arrow::TimeUnit::Nanosecond
@@ -4351,7 +4351,7 @@ module Querious
                      when .microsecond? then "us"
                      else                    "ns"
                      end
-            tref = intern_type(URI_QUERIOUS_TYPES, "duration_#{suffix}")
+            tref = intern_type(URI_COLONNADE_TYPES, "duration_#{suffix}")
             SubstraitType.new(TypeTag::UserDefined, nullability, type_reference: tref)
           else
             raise UnsupportedError.new("Substrait type encoding not supported for #{dt}")
@@ -4702,7 +4702,7 @@ module Querious
       end
 
       # ----------------------------------------------------------------
-      # Decoder: SubstraitPlan -> Querious::LogicalPlan
+      # Decoder: SubstraitPlan -> Colonnade::LogicalPlan
       # ----------------------------------------------------------------
       private class Decoder
         @plan : SubstraitPlan
@@ -5554,12 +5554,12 @@ module Querious
     # Clean Public Module-Level API
     # ------------------------------------------------------------------
 
-    # Converts a `Querious::LogicalPlan` into an inspectable `SubstraitPlan` message.
+    # Converts a `Colonnade::LogicalPlan` into an inspectable `SubstraitPlan` message.
     #
     # ```
-    # session = Querious::Session.new
+    # session = Colonnade::Session.new
     # plan = session.sql("SELECT 1 + 2 AS answer").build
-    # msg = Querious::Substrait.to_plan_message(plan)
+    # msg = Colonnade::Substrait.to_plan_message(plan)
     # msg.function_names # => ["add"]
     # ```
     def self.to_plan_message(plan : LogicalPlan) : SubstraitPlan
@@ -5569,20 +5569,20 @@ module Querious
     # Builds `builder` and converts its `LogicalPlan` into a `SubstraitPlan` message.
     #
     # ```
-    # session = Querious::Session.new
-    # msg = Querious::Substrait.to_plan_message(session.sql("SELECT 1 + 2 AS answer"))
+    # session = Colonnade::Session.new
+    # msg = Colonnade::Substrait.to_plan_message(session.sql("SELECT 1 + 2 AS answer"))
     # msg.relations.size # => 1
     # ```
     def self.to_plan_message(builder : LogicalPlanBuilder) : SubstraitPlan
       Codec.to_plan_message(builder.build)
     end
 
-    # Serializes a `Querious::LogicalPlan` into Substrait Protobuf wire bytes.
+    # Serializes a `Colonnade::LogicalPlan` into Substrait Protobuf wire bytes.
     #
     # ```
-    # session = Querious::Session.new
+    # session = Colonnade::Session.new
     # plan = session.sql("SELECT 1 + 2 AS answer").build
-    # wire = Querious::Substrait.to_bytes(plan)
+    # wire = Colonnade::Substrait.to_bytes(plan)
     # ```
     def self.to_bytes(plan : LogicalPlan) : Bytes
       Codec.encode(plan)
@@ -5591,20 +5591,20 @@ module Querious
     # Builds `builder` and serializes its `LogicalPlan` into Substrait Protobuf wire bytes.
     #
     # ```
-    # session = Querious::Session.new
-    # wire = Querious::Substrait.to_bytes(session.sql("SELECT 1 + 2 AS answer"))
+    # session = Colonnade::Session.new
+    # wire = Colonnade::Substrait.to_bytes(session.sql("SELECT 1 + 2 AS answer"))
     # ```
     def self.to_bytes(builder : LogicalPlanBuilder) : Bytes
       Codec.encode(builder.build)
     end
 
-    # Deserializes Substrait Protobuf wire bytes into a `Querious::LogicalPlan`
+    # Deserializes Substrait Protobuf wire bytes into a `Colonnade::LogicalPlan`
     # resolved against tables and UDFs registered on `session`.
     #
     # ```
-    # session = Querious::Session.new
-    # wire = Querious::Substrait.to_bytes(session.sql("SELECT 1 + 2 AS answer"))
-    # restored = Querious::Substrait.from_bytes(wire, session)
+    # session = Colonnade::Session.new
+    # wire = Colonnade::Substrait.to_bytes(session.sql("SELECT 1 + 2 AS answer"))
+    # restored = Colonnade::Substrait.from_bytes(wire, session)
     # batches = session.collect(restored)
     # batches.each(&.release)
     # ```

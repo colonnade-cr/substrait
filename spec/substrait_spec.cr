@@ -46,9 +46,9 @@ private def collect_rows_as_strings(batches : Array(Arrow::RecordBatch)) : {Arra
 end
 
 private def assert_plans_execute_identically(
-  session : Querious::Session,
-  original_plan : Querious::LogicalPlan,
-  roundtripped_plan : Querious::LogicalPlan,
+  session : Colonnade::Session,
+  original_plan : Colonnade::LogicalPlan,
+  roundtripped_plan : Colonnade::LogicalPlan,
 ) : Nil
   orig_batches = session.collect(original_plan)
   rt_batches = session.collect(roundtripped_plan)
@@ -64,7 +64,7 @@ private def assert_plans_execute_identically(
   end
 end
 
-describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
+describe "Colonnade Substrait Protobuf Plan Serialization & Deserialization" do
   sales_schema = Arrow::Schema.new([
     Arrow::Field.new("ts", Arrow::DataType.timestamp, nullable: false),
     Arrow::Field.new("region", Arrow::DataType.utf8_view, nullable: true),
@@ -75,7 +75,7 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
 
   it "round-trips Filter + Projection + Sort + Limit SQL plans with identical execution results" do
     with_checked_pool do |pool|
-      session = Querious::Session.new(Querious::RuntimeEnv.new(memory_pool: pool))
+      session = Colonnade::Session.new(Colonnade::RuntimeEnv.new(memory_pool: pool))
       batch = Arrow::RecordBatch.new(sales_schema, [
         Arrow::Int64Array.from_values([10_i64, 20_i64, 30_i64, 40_i64, 50_i64, 60_i64], pool: pool, data_type: Arrow::DataType.timestamp),
         Arrow::Utf8ViewArray.from_nullable(["east", "west", "east", "north", nil, "south"], pool: pool),
@@ -103,16 +103,16 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
         SQL
 
         original = session.sql(sql).build
-        bytes = Querious::Substrait.to_bytes(original)
+        bytes = Colonnade::Substrait.to_bytes(original)
         bytes.empty?.should be_false
 
-        decoded = Querious::Substrait.from_bytes(bytes, session)
+        decoded = Colonnade::Substrait.from_bytes(bytes, session)
         assert_plans_execute_identically(session, original, decoded)
 
         # Also verify round-tripping an optimized plan (with TableScan projection pushdown mask)
         optimized = session.optimize(original)
-        opt_bytes = Querious::Substrait.to_bytes(optimized)
-        opt_decoded = Querious::Substrait.from_bytes(opt_bytes, session)
+        opt_bytes = Colonnade::Substrait.to_bytes(optimized)
+        opt_decoded = Colonnade::Substrait.from_bytes(opt_bytes, session)
         assert_plans_execute_identically(session, original, opt_decoded)
 
         # Verify output values explicitly
@@ -141,7 +141,7 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
 
   it "round-trips GROUP BY with SUM, COUNT, AVG, MIN, MAX, FIRST, LAST aggregations" do
     with_checked_pool do |pool|
-      session = Querious::Session.new(Querious::RuntimeEnv.new(memory_pool: pool))
+      session = Colonnade::Session.new(Colonnade::RuntimeEnv.new(memory_pool: pool))
       batch = Arrow::RecordBatch.new(sales_schema, [
         Arrow::Int64Array.from_values([1_i64, 2_i64, 3_i64, 4_i64, 5_i64], pool: pool, data_type: Arrow::DataType.timestamp),
         Arrow::Utf8ViewArray.from_nullable(["east", "west", "east", "north", "east"], pool: pool),
@@ -170,8 +170,8 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
         SQL
 
         original = session.sql(sql).build
-        bytes = Querious::Substrait.to_bytes(original)
-        decoded = Querious::Substrait.from_bytes(bytes, session)
+        bytes = Colonnade::Substrait.to_bytes(original)
+        decoded = Colonnade::Substrait.from_bytes(bytes, session)
 
         assert_plans_execute_identically(session, original, decoded)
 
@@ -198,7 +198,7 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
 
   it "round-trips INNER JOIN, LEFT JOIN, and Semi/Anti/Full/Right joins across schemas" do
     with_checked_pool do |pool|
-      session = Querious::Session.new(Querious::RuntimeEnv.new(memory_pool: pool))
+      session = Colonnade::Session.new(Colonnade::RuntimeEnv.new(memory_pool: pool))
       session.register_schema("analytics")
 
       users_schema = Arrow::Schema.new([
@@ -244,8 +244,8 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
         SQL
 
         original = session.sql(sql).build
-        bytes = Querious::Substrait.to_bytes(original)
-        decoded = Querious::Substrait.from_bytes(bytes, session)
+        bytes = Colonnade::Substrait.to_bytes(original)
+        decoded = Colonnade::Substrait.from_bytes(bytes, session)
 
         assert_plans_execute_identically(session, original, decoded)
 
@@ -261,18 +261,18 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
         end
 
         # Verify Right, Full, LeftSemi, LeftAnti joins round-trip cleanly via DataFrame builder
-        [Querious::JoinType::Right, Querious::JoinType::Full, Querious::JoinType::LeftSemi, Querious::JoinType::LeftAnti].each do |jt|
-          j_plan = Querious::Plan::Sort.new(
-            Querious::Plan::Join.new(
+        [Colonnade::JoinType::Right, Colonnade::JoinType::Full, Colonnade::JoinType::LeftSemi, Colonnade::JoinType::LeftAnti].each do |jt|
+          j_plan = Colonnade::Plan::Sort.new(
+            Colonnade::Plan::Join.new(
               session.table("analytics.users").build,
               session.table("analytics.orders").build,
               [{"id", "user_id"}],
               jt
             ),
-            [Querious::SortExpr.new(Querious.col("id"), asc: true, nulls_first: false)]
+            [Colonnade::SortExpr.new(Colonnade.col("id"), asc: true, nulls_first: false)]
           )
-          j_bytes = Querious::Substrait.to_bytes(j_plan)
-          j_decoded = Querious::Substrait.from_bytes(j_bytes, session)
+          j_bytes = Colonnade::Substrait.to_bytes(j_plan)
+          j_decoded = Colonnade::Substrait.from_bytes(j_bytes, session)
           assert_plans_execute_identically(session, j_plan, j_decoded)
         end
 
@@ -285,7 +285,7 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
           "SELECT id FROM analytics.users u WHERE NOT EXISTS (SELECT 1 FROM analytics.orders o WHERE o.user_id = u.id AND o.total > u.id * 30) ORDER BY id" => 2,
         }.each do |filter_sql, count|
           filter_plan = session.sql(filter_sql).build
-          round_tripped = Querious::Substrait.from_bytes(Querious::Substrait.to_bytes(filter_plan), session)
+          round_tripped = Colonnade::Substrait.from_bytes(Colonnade::Substrait.to_bytes(filter_plan), session)
           assert_plans_execute_identically(session, filter_plan, round_tripped)
           batches = session.collect(round_tripped)
           batches.sum(&.row_count).should eq(count)
@@ -301,7 +301,7 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
 
   it "emits compliant Substrait metadata (Version, SimpleExtensionDeclaration, NamedTable, RelRoot)" do
     with_checked_pool do |pool|
-      session = Querious::Session.new(Querious::RuntimeEnv.new(memory_pool: pool))
+      session = Colonnade::Session.new(Colonnade::RuntimeEnv.new(memory_pool: pool))
       batch = Arrow::RecordBatch.new(sales_schema, [
         Arrow::Int64Array.from_values([1_i64], pool: pool, data_type: Arrow::DataType.timestamp),
         Arrow::Utf8ViewArray.from_nullable(["east"], pool: pool),
@@ -320,15 +320,15 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
         SQL
 
         plan = session.sql(sql).build
-        msg = Querious::Substrait.to_plan_message(plan)
+        msg = Colonnade::Substrait.to_plan_message(plan)
         wire = msg.to_protobuf
-        reparsed = Querious::Substrait::SubstraitPlan.from_protobuf(wire)
+        reparsed = Colonnade::Substrait::SubstraitPlan.from_protobuf(wire)
 
         # Version metadata
-        reparsed.version.major_number.should eq(Querious::Substrait::SPEC_MAJOR)
-        reparsed.version.minor_number.should eq(Querious::Substrait::SPEC_MINOR)
-        reparsed.version.patch_number.should eq(Querious::Substrait::SPEC_PATCH)
-        reparsed.version.producer.should eq(Querious::Substrait::PRODUCER)
+        reparsed.version.major_number.should eq(Colonnade::Substrait::SPEC_MAJOR)
+        reparsed.version.minor_number.should eq(Colonnade::Substrait::SPEC_MINOR)
+        reparsed.version.patch_number.should eq(Colonnade::Substrait::SPEC_PATCH)
+        reparsed.version.producer.should eq(Colonnade::Substrait::PRODUCER)
 
         # Standard Substrait extension function declarations
         fns = reparsed.function_names
@@ -338,15 +338,15 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
 
         # Extension URIs reference official Substrait YAML files
         uris = reparsed.extension_uris.map(&.uri)
-        uris.should contain(Querious::Substrait::URI_COMPARISON)
-        uris.should contain(Querious::Substrait::URI_ARITHMETIC)
-        uris.should contain(Querious::Substrait::URI_AGG_ARITHMETIC)
+        uris.should contain(Colonnade::Substrait::URI_COMPARISON)
+        uris.should contain(Colonnade::Substrait::URI_ARITHMETIC)
+        uris.should contain(Colonnade::Substrait::URI_AGG_ARITHMETIC)
 
         # Root names and relation structure
         reparsed.relations.size.should eq(1)
         root = reparsed.relations[0].root.not_nil!
         root.names.should eq(["region", "s"])
-        root.input.should be_a(Querious::Substrait::ProjectRel)
+        root.input.should be_a(Colonnade::Substrait::ProjectRel)
       ensure
         tbl.release
       end
@@ -355,7 +355,7 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
 
   it "round-trips all core primitive DataTypes and literal edge values (0, false, empty string, negatives, NULL)" do
     with_checked_pool do |pool|
-      session = Querious::Session.new(Querious::RuntimeEnv.new(memory_pool: pool))
+      session = Colonnade::Session.new(Colonnade::RuntimeEnv.new(memory_pool: pool))
 
       all_types_schema = Arrow::Schema.new([
         Arrow::Field.new("c_bool", Arrow::DataType.boolean, nullable: false),
@@ -378,9 +378,9 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
         Arrow::Field.new("c_null", Arrow::DataType.null, nullable: true),
       ])
 
-      empty_plan = Querious::Plan::EmptyRelation.new(all_types_schema)
-      empty_bytes = Querious::Substrait.to_bytes(empty_plan)
-      decoded_empty = Querious::Substrait.from_bytes(empty_bytes, session)
+      empty_plan = Colonnade::Plan::EmptyRelation.new(all_types_schema)
+      empty_bytes = Colonnade::Substrait.to_bytes(empty_plan)
+      decoded_empty = Colonnade::Substrait.from_bytes(empty_bytes, session)
       decoded_empty.schema.should eq(all_types_schema)
 
       # Verify proto3 oneof default literal edge values: 0, -42, 0.0, false, "", NULL
@@ -401,33 +401,33 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
       begin
         edge_plan = session.table("edges")
           .filter(
-            Querious.col("i").eq(0_i64)
-              .and(Querious.col("f").eq(0.0))
-              .and(Querious.col("b").eq(false))
-              .and(Querious.col("s").eq(""))
-              .or(Querious.col("i").eq(-42_i64))
+            Colonnade.col("i").eq(0_i64)
+              .and(Colonnade.col("f").eq(0.0))
+              .and(Colonnade.col("b").eq(false))
+              .and(Colonnade.col("s").eq(""))
+              .or(Colonnade.col("i").eq(-42_i64))
           )
           .project([
-            Querious.col("i"),
-            Querious.lit(0_i64).alias("zero_i"),
-            Querious.lit(0.0).alias("zero_f"),
-            Querious.lit(false).alias("false_b"),
-            Querious.lit("").alias("empty_s"),
-            Querious.lit(Querious::ScalarValue.null(Arrow::DataType.int64)).alias("null_i"),
+            Colonnade.col("i"),
+            Colonnade.lit(0_i64).alias("zero_i"),
+            Colonnade.lit(0.0).alias("zero_f"),
+            Colonnade.lit(false).alias("false_b"),
+            Colonnade.lit("").alias("empty_s"),
+            Colonnade.lit(Colonnade::ScalarValue.null(Arrow::DataType.int64)).alias("null_i"),
           ])
           .build
 
-        edge_bytes = Querious::Substrait.to_bytes(edge_plan)
-        edge_decoded = Querious::Substrait.from_bytes(edge_bytes, session)
+        edge_bytes = Colonnade::Substrait.to_bytes(edge_plan)
+        edge_decoded = Colonnade::Substrait.from_bytes(edge_bytes, session)
         assert_plans_execute_identically(session, edge_plan, edge_decoded)
 
         # Verify FetchRel edge cases: LIMIT 0 and OFFSET without LIMIT (count = -1)
-        limit_zero = Querious::Plan::Limit.new(session.table("edges").build, skip: 0_i64, fetch: 0_i64)
-        lz_decoded = Querious::Substrait.from_bytes(Querious::Substrait.to_bytes(limit_zero), session)
+        limit_zero = Colonnade::Plan::Limit.new(session.table("edges").build, skip: 0_i64, fetch: 0_i64)
+        lz_decoded = Colonnade::Substrait.from_bytes(Colonnade::Substrait.to_bytes(limit_zero), session)
         assert_plans_execute_identically(session, limit_zero, lz_decoded)
 
-        offset_only = Querious::Plan::Limit.new(session.table("edges").build, skip: 1_i64, fetch: nil)
-        oo_decoded = Querious::Substrait.from_bytes(Querious::Substrait.to_bytes(offset_only), session)
+        offset_only = Colonnade::Plan::Limit.new(session.table("edges").build, skip: 1_i64, fetch: nil)
+        oo_decoded = Colonnade::Substrait.from_bytes(Colonnade::Substrait.to_bytes(offset_only), session)
         assert_plans_execute_identically(session, offset_only, oo_decoded)
 
         # Verify ScalarUdfExpr & non-strict CastExpr round-trip
@@ -435,8 +435,8 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
           Arrow::Kernels.mul_scalar(args[0].as(Arrow::Int64Array), 2_i64, mem_pool)
         end
         udf_plan = session.sql("SELECT double_i64(i) AS doubled, CAST(f AS INT64) AS f_int FROM edges ORDER BY doubled ASC").build
-        udf_bytes = Querious::Substrait.to_bytes(udf_plan)
-        udf_decoded = Querious::Substrait.from_bytes(udf_bytes, session)
+        udf_bytes = Colonnade::Substrait.to_bytes(udf_plan)
+        udf_decoded = Colonnade::Substrait.from_bytes(udf_bytes, session)
         assert_plans_execute_identically(session, udf_plan, udf_decoded)
       ensure
         edge_tbl.release
@@ -446,7 +446,7 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
 
   it "round-trips and mutates Plan.advanced_extensions enhancement (SeqlExtension) and optimizations" do
     with_checked_pool do |pool|
-      session = Querious::Session.new(Querious::RuntimeEnv.new(memory_pool: pool))
+      session = Colonnade::Session.new(Colonnade::RuntimeEnv.new(memory_pool: pool))
       batch = Arrow::RecordBatch.new(sales_schema, [
         Arrow::Int64Array.from_values([10_i64, 20_i64], pool: pool, data_type: Arrow::DataType.timestamp),
         Arrow::Utf8ViewArray.from_nullable(["east", "west"], pool: pool),
@@ -458,7 +458,7 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
 
       begin
         plan = session.sql("SELECT region, qty FROM sales WHERE active = true").build
-        msg = Querious::Substrait.to_plan_message(plan)
+        msg = Colonnade::Substrait.to_plan_message(plan)
         msg.enhancement_type_url.should be_nil
         msg.enhancement_value.should be_nil
 
@@ -466,10 +466,10 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
         opt_payload = Bytes[0x01, 0x02, 0x03]
         msg.enhancement_type_url = "type.googleapis.com/seql_extension.SeqlExtension"
         msg.enhancement_value = seql_payload
-        msg.optimizations = [Querious::Substrait::ProtoAny.new("type.googleapis.com/test.Hint", opt_payload)]
+        msg.optimizations = [Colonnade::Substrait::ProtoAny.new("type.googleapis.com/test.Hint", opt_payload)]
 
         wire = msg.to_protobuf
-        reparsed = Querious::Substrait::SubstraitPlan.from_protobuf(wire)
+        reparsed = Colonnade::Substrait::SubstraitPlan.from_protobuf(wire)
         reparsed.enhancement_type_url.should eq("type.googleapis.com/seql_extension.SeqlExtension")
         reparsed.enhancement_value.should eq(seql_payload)
         reparsed.optimizations.size.should eq(1)
@@ -481,12 +481,12 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
         reparsed.enhancement_value = updated_payload
         mutated_wire = reparsed.to_protobuf
 
-        final_msg = Querious::Substrait::SubstraitPlan.from_protobuf(mutated_wire)
+        final_msg = Colonnade::Substrait::SubstraitPlan.from_protobuf(mutated_wire)
         final_msg.enhancement_type_url.should eq("type.googleapis.com/seql_extension.SeqlExtension")
         final_msg.enhancement_value.should eq(updated_payload)
 
         # Plan itself still decodes and executes identically
-        decoded = Querious::Substrait.from_bytes(mutated_wire, session)
+        decoded = Colonnade::Substrait.from_bytes(mutated_wire, session)
         assert_plans_execute_identically(session, plan, decoded)
       ensure
         tbl.release
@@ -496,7 +496,7 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
 
   it "decodes DataFusion 54 compound function names, string/pattern functions, SingularOrList, and session UDFs" do
     with_checked_pool do |pool|
-      session = Querious::Session.new(Querious::RuntimeEnv.new(memory_pool: pool))
+      session = Colonnade::Session.new(Colonnade::RuntimeEnv.new(memory_pool: pool))
       spans_schema = Arrow::Schema.new([
         Arrow::Field.new("ts", Arrow::DataType.timestamp, nullable: false),
         Arrow::Field.new("service", Arrow::DataType.utf8_view, nullable: true),
@@ -525,101 +525,101 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
       begin
         # Build a DataFusion 54 style plan with `:type_sig` suffixes on every function name
         exts = [
-          Querious::Substrait::SimpleExtensionDeclaration.for_function(1_u32, 1_u32, "and:bool"),
-          Querious::Substrait::SimpleExtensionDeclaration.for_function(1_u32, 2_u32, "is_not_null:any"),
-          Querious::Substrait::SimpleExtensionDeclaration.for_function(1_u32, 3_u32, "gt:i64_i64"),
-          Querious::Substrait::SimpleExtensionDeclaration.for_function(1_u32, 4_u32, "ilike:str_str"),
-          Querious::Substrait::SimpleExtensionDeclaration.for_function(1_u32, 5_u32, "starts_with:str_str"),
-          Querious::Substrait::SimpleExtensionDeclaration.for_function(1_u32, 6_u32, "upper:str"),
-          Querious::Substrait::SimpleExtensionDeclaration.for_function(1_u32, 7_u32, "overflow_get_str:str_str"),
-          Querious::Substrait::SimpleExtensionDeclaration.for_function(1_u32, 8_u32, "coalesce:str_str"),
-          Querious::Substrait::SimpleExtensionDeclaration.for_function(1_u32, 9_u32, "regexp_like:str_str"),
+          Colonnade::Substrait::SimpleExtensionDeclaration.for_function(1_u32, 1_u32, "and:bool"),
+          Colonnade::Substrait::SimpleExtensionDeclaration.for_function(1_u32, 2_u32, "is_not_null:any"),
+          Colonnade::Substrait::SimpleExtensionDeclaration.for_function(1_u32, 3_u32, "gt:i64_i64"),
+          Colonnade::Substrait::SimpleExtensionDeclaration.for_function(1_u32, 4_u32, "ilike:str_str"),
+          Colonnade::Substrait::SimpleExtensionDeclaration.for_function(1_u32, 5_u32, "starts_with:str_str"),
+          Colonnade::Substrait::SimpleExtensionDeclaration.for_function(1_u32, 6_u32, "upper:str"),
+          Colonnade::Substrait::SimpleExtensionDeclaration.for_function(1_u32, 7_u32, "overflow_get_str:str_str"),
+          Colonnade::Substrait::SimpleExtensionDeclaration.for_function(1_u32, 8_u32, "coalesce:str_str"),
+          Colonnade::Substrait::SimpleExtensionDeclaration.for_function(1_u32, 9_u32, "regexp_like:str_str"),
         ]
 
-        base_ns = Querious::Substrait::NamedStruct.new(
+        base_ns = Colonnade::Substrait::NamedStruct.new(
           ["ts", "service", "op", "duration_ns", "fallback_svc"],
           [
-            Querious::Substrait::SubstraitType.new(Querious::Substrait::TypeTag::PrecisionTimestamp, precision: 9),
-            Querious::Substrait::SubstraitType.new(Querious::Substrait::TypeTag::String),
-            Querious::Substrait::SubstraitType.new(Querious::Substrait::TypeTag::String),
-            Querious::Substrait::SubstraitType.new(Querious::Substrait::TypeTag::I64),
-            Querious::Substrait::SubstraitType.new(Querious::Substrait::TypeTag::String),
+            Colonnade::Substrait::SubstraitType.new(Colonnade::Substrait::TypeTag::PrecisionTimestamp, precision: 9),
+            Colonnade::Substrait::SubstraitType.new(Colonnade::Substrait::TypeTag::String),
+            Colonnade::Substrait::SubstraitType.new(Colonnade::Substrait::TypeTag::String),
+            Colonnade::Substrait::SubstraitType.new(Colonnade::Substrait::TypeTag::I64),
+            Colonnade::Substrait::SubstraitType.new(Colonnade::Substrait::TypeTag::String),
           ]
         )
 
         # 3-part DataFusion table name ["sequins", "main", "spans"] resolves via fallback to "spans"
-        read_rel = Querious::Substrait::ReadRel.new(base_schema: base_ns, named_table: ["sequins", "main", "spans"])
+        read_rel = Colonnade::Substrait::ReadRel.new(base_schema: base_ns, named_table: ["sequins", "main", "spans"])
 
         # Variadic 3-arg and:bool(is_not_null(service), gt(duration_ns, 40), ilike(op, "get %"))
-        cond = Querious::Substrait::ScalarFunctionExpression.new(1_u32, [
-          Querious::Substrait::FunctionArgument.new(
-            value: Querious::Substrait::ScalarFunctionExpression.new(2_u32, [
-              Querious::Substrait::FunctionArgument.new(value: Querious::Substrait::FieldReferenceExpression.new(1)),
+        cond = Colonnade::Substrait::ScalarFunctionExpression.new(1_u32, [
+          Colonnade::Substrait::FunctionArgument.new(
+            value: Colonnade::Substrait::ScalarFunctionExpression.new(2_u32, [
+              Colonnade::Substrait::FunctionArgument.new(value: Colonnade::Substrait::FieldReferenceExpression.new(1)),
             ])
           ),
-          Querious::Substrait::FunctionArgument.new(
-            value: Querious::Substrait::ScalarFunctionExpression.new(3_u32, [
-              Querious::Substrait::FunctionArgument.new(value: Querious::Substrait::FieldReferenceExpression.new(3)),
-              Querious::Substrait::FunctionArgument.new(value: Querious::Substrait::LiteralExpression.new(Querious::Substrait::LiteralKind::I64, 40_i64)),
+          Colonnade::Substrait::FunctionArgument.new(
+            value: Colonnade::Substrait::ScalarFunctionExpression.new(3_u32, [
+              Colonnade::Substrait::FunctionArgument.new(value: Colonnade::Substrait::FieldReferenceExpression.new(3)),
+              Colonnade::Substrait::FunctionArgument.new(value: Colonnade::Substrait::LiteralExpression.new(Colonnade::Substrait::LiteralKind::I64, 40_i64)),
             ])
           ),
-          Querious::Substrait::FunctionArgument.new(
-            value: Querious::Substrait::ScalarFunctionExpression.new(4_u32, [
-              Querious::Substrait::FunctionArgument.new(value: Querious::Substrait::FieldReferenceExpression.new(2)),
-              Querious::Substrait::FunctionArgument.new(value: Querious::Substrait::LiteralExpression.new(Querious::Substrait::LiteralKind::String, "get %")),
+          Colonnade::Substrait::FunctionArgument.new(
+            value: Colonnade::Substrait::ScalarFunctionExpression.new(4_u32, [
+              Colonnade::Substrait::FunctionArgument.new(value: Colonnade::Substrait::FieldReferenceExpression.new(2)),
+              Colonnade::Substrait::FunctionArgument.new(value: Colonnade::Substrait::LiteralExpression.new(Colonnade::Substrait::LiteralKind::String, "get %")),
             ])
           ),
-          Querious::Substrait::FunctionArgument.new(
-            value: Querious::Substrait::ScalarFunctionExpression.new(5_u32, [
-              Querious::Substrait::FunctionArgument.new(value: Querious::Substrait::FieldReferenceExpression.new(1)),
-              Querious::Substrait::FunctionArgument.new(value: Querious::Substrait::LiteralExpression.new(Querious::Substrait::LiteralKind::String, "api-")),
+          Colonnade::Substrait::FunctionArgument.new(
+            value: Colonnade::Substrait::ScalarFunctionExpression.new(5_u32, [
+              Colonnade::Substrait::FunctionArgument.new(value: Colonnade::Substrait::FieldReferenceExpression.new(1)),
+              Colonnade::Substrait::FunctionArgument.new(value: Colonnade::Substrait::LiteralExpression.new(Colonnade::Substrait::LiteralKind::String, "api-")),
             ])
           ),
-          Querious::Substrait::FunctionArgument.new(
-            value: Querious::Substrait::ScalarFunctionExpression.new(9_u32, [
-              Querious::Substrait::FunctionArgument.new(value: Querious::Substrait::FieldReferenceExpression.new(2)),
-              Querious::Substrait::FunctionArgument.new(value: Querious::Substrait::LiteralExpression.new(Querious::Substrait::LiteralKind::String, "^GET /(users|invoices)$")),
+          Colonnade::Substrait::FunctionArgument.new(
+            value: Colonnade::Substrait::ScalarFunctionExpression.new(9_u32, [
+              Colonnade::Substrait::FunctionArgument.new(value: Colonnade::Substrait::FieldReferenceExpression.new(2)),
+              Colonnade::Substrait::FunctionArgument.new(value: Colonnade::Substrait::LiteralExpression.new(Colonnade::Substrait::LiteralKind::String, "^GET /(users|invoices)$")),
             ])
           ),
-          Querious::Substrait::FunctionArgument.new(
-            value: Querious::Substrait::SingularOrListExpression.new(
-              Querious::Substrait::FieldReferenceExpression.new(3),
+          Colonnade::Substrait::FunctionArgument.new(
+            value: Colonnade::Substrait::SingularOrListExpression.new(
+              Colonnade::Substrait::FieldReferenceExpression.new(3),
               [
-                Querious::Substrait::LiteralExpression.new(Querious::Substrait::LiteralKind::I64, 50_i64).as(Querious::Substrait::Expression),
-                Querious::Substrait::LiteralExpression.new(Querious::Substrait::LiteralKind::I64, 350_i64).as(Querious::Substrait::Expression),
+                Colonnade::Substrait::LiteralExpression.new(Colonnade::Substrait::LiteralKind::I64, 50_i64).as(Colonnade::Substrait::Expression),
+                Colonnade::Substrait::LiteralExpression.new(Colonnade::Substrait::LiteralKind::I64, 350_i64).as(Colonnade::Substrait::Expression),
               ]
             )
           ),
         ])
-        filter_rel = Querious::Substrait::FilterRel.new(read_rel, cond)
+        filter_rel = Colonnade::Substrait::FilterRel.new(read_rel, cond)
 
         # DataFusion ProjectRel appends expressions after 5 input cols -> indices 5, 6, 7
-        proj_rel = Querious::Substrait::ProjectRel.new(
+        proj_rel = Colonnade::Substrait::ProjectRel.new(
           filter_rel,
           [
-            Querious::Substrait::ScalarFunctionExpression.new(6_u32, [
-              Querious::Substrait::FunctionArgument.new(value: Querious::Substrait::FieldReferenceExpression.new(1)),
-            ]).as(Querious::Substrait::Expression),
-            Querious::Substrait::ScalarFunctionExpression.new(7_u32, [
-              Querious::Substrait::FunctionArgument.new(value: Querious::Substrait::FieldReferenceExpression.new(1)),
-              Querious::Substrait::FunctionArgument.new(value: Querious::Substrait::LiteralExpression.new(Querious::Substrait::LiteralKind::String, "env")),
-            ]).as(Querious::Substrait::Expression),
-            Querious::Substrait::ScalarFunctionExpression.new(8_u32, [
-              Querious::Substrait::FunctionArgument.new(value: Querious::Substrait::FieldReferenceExpression.new(1)),
-              Querious::Substrait::FunctionArgument.new(value: Querious::Substrait::FieldReferenceExpression.new(4)),
-            ]).as(Querious::Substrait::Expression),
+            Colonnade::Substrait::ScalarFunctionExpression.new(6_u32, [
+              Colonnade::Substrait::FunctionArgument.new(value: Colonnade::Substrait::FieldReferenceExpression.new(1)),
+            ]).as(Colonnade::Substrait::Expression),
+            Colonnade::Substrait::ScalarFunctionExpression.new(7_u32, [
+              Colonnade::Substrait::FunctionArgument.new(value: Colonnade::Substrait::FieldReferenceExpression.new(1)),
+              Colonnade::Substrait::FunctionArgument.new(value: Colonnade::Substrait::LiteralExpression.new(Colonnade::Substrait::LiteralKind::String, "env")),
+            ]).as(Colonnade::Substrait::Expression),
+            Colonnade::Substrait::ScalarFunctionExpression.new(8_u32, [
+              Colonnade::Substrait::FunctionArgument.new(value: Colonnade::Substrait::FieldReferenceExpression.new(1)),
+              Colonnade::Substrait::FunctionArgument.new(value: Colonnade::Substrait::FieldReferenceExpression.new(4)),
+            ]).as(Colonnade::Substrait::Expression),
           ],
-          Querious::Substrait::RelCommon.emit([5, 6, 7])
+          Colonnade::Substrait::RelCommon.emit([5, 6, 7])
         )
 
-        root = Querious::Substrait::RelRoot.new(proj_rel, ["svc_upper", "attr_val", "svc_non_null"])
-        plan_msg = Querious::Substrait::SubstraitPlan.new(
+        root = Colonnade::Substrait::RelRoot.new(proj_rel, ["svc_upper", "attr_val", "svc_non_null"])
+        plan_msg = Colonnade::Substrait::SubstraitPlan.new(
           extensions: exts,
-          relations: [Querious::Substrait::PlanRel.new(root: root)]
+          relations: [Colonnade::Substrait::PlanRel.new(root: root)]
         )
 
         wire = plan_msg.to_protobuf
-        decoded = Querious::Substrait.from_bytes(wire, session)
+        decoded = Colonnade::Substrait.from_bytes(wire, session)
         out = session.collect(decoded)
         begin
           out.size.should eq(1)
@@ -639,7 +639,7 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
 
   it "decodes PrecisionTimestamp literals, Type::PrecisionTimestamp (33/34 and 37/38), ReadRel best_effort_filter, and FetchRel exprs" do
     with_checked_pool do |pool|
-      session = Querious::Session.new(Querious::RuntimeEnv.new(memory_pool: pool))
+      session = Colonnade::Session.new(Colonnade::RuntimeEnv.new(memory_pool: pool))
       events_schema = Arrow::Schema.new([
         Arrow::Field.new("ts", Arrow::DataType.timestamp(Arrow::TimeUnit::Nanosecond), nullable: false),
         Arrow::Field.new("status", Arrow::DataType.int32, nullable: false),
@@ -660,41 +660,41 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
           {37, 9, Arrow::TimeUnit::Nanosecond, nil},
           {38, 3, Arrow::TimeUnit::Millisecond, "UTC"},
         ].each do |field_num, prec, expected_unit, expected_tz|
-          sub = Querious::Substrait::ProtoWriter.new
+          sub = Colonnade::Substrait::ProtoWriter.new
           sub.write_int32_field(1, prec)
-          sub.write_int32_field(3, Querious::Substrait::Nullability::Required.value)
-          tw = Querious::Substrait::ProtoWriter.new
+          sub.write_int32_field(3, Colonnade::Substrait::Nullability::Required.value)
+          tw = Colonnade::Substrait::ProtoWriter.new
           tw.write_message_field(field_num, sub.to_slice)
-          st = Querious::Substrait::SubstraitType.from_proto(tw.to_slice)
+          st = Colonnade::Substrait::SubstraitType.from_proto(tw.to_slice)
           st.precision.should eq(prec)
-          expected_tag = (field_num == 33 || field_num == 37) ? Querious::Substrait::TypeTag::PrecisionTimestamp : Querious::Substrait::TypeTag::PrecisionTimestampTZ
+          expected_tag = (field_num == 33 || field_num == 37) ? Colonnade::Substrait::TypeTag::PrecisionTimestamp : Colonnade::Substrait::TypeTag::PrecisionTimestampTZ
           st.tag.should eq(expected_tag)
 
           # Verify via EmptyRelation decode_type
-          ns = Querious::Substrait::NamedStruct.new(["t"], [st])
-          er = Querious::Substrait::ReadRel.new(base_schema: ns, virtual_table: true)
-          pm = Querious::Substrait::SubstraitPlan.new(relations: [Querious::Substrait::PlanRel.new(rel: er)])
-          lp = Querious::Substrait.from_bytes(pm.to_protobuf, session)
+          ns = Colonnade::Substrait::NamedStruct.new(["t"], [st])
+          er = Colonnade::Substrait::ReadRel.new(base_schema: ns, virtual_table: true)
+          pm = Colonnade::Substrait::SubstraitPlan.new(relations: [Colonnade::Substrait::PlanRel.new(rel: er)])
+          lp = Colonnade::Substrait.from_bytes(pm.to_protobuf, session)
           lp.schema[0].data_type.should eq(Arrow::DataType.timestamp(expected_unit, expected_tz))
         end
 
         # Verify DataFusion unsigned type variation (=1) & complex base_schema types (Map, List, VarChar, Decimal)
-        complex_ns = Querious::Substrait::NamedStruct.new(
+        complex_ns = Colonnade::Substrait::NamedStruct.new(
           ["u8_col", "vc_col", "dec_col", "list_col", "map_col"],
           [
-            Querious::Substrait::SubstraitType.new(Querious::Substrait::TypeTag::I8, type_variation_reference: 1_u32),
-            Querious::Substrait::SubstraitType.new(Querious::Substrait::TypeTag::VarChar, length: 255),
-            Querious::Substrait::SubstraitType.new(Querious::Substrait::TypeTag::Decimal, precision: 10, scale: 2),
-            Querious::Substrait::SubstraitType.new(Querious::Substrait::TypeTag::List, struct_types: [Querious::Substrait::SubstraitType.new(Querious::Substrait::TypeTag::String)]),
-            Querious::Substrait::SubstraitType.new(Querious::Substrait::TypeTag::Map, struct_types: [
-              Querious::Substrait::SubstraitType.new(Querious::Substrait::TypeTag::String),
-              Querious::Substrait::SubstraitType.new(Querious::Substrait::TypeTag::String),
+            Colonnade::Substrait::SubstraitType.new(Colonnade::Substrait::TypeTag::I8, type_variation_reference: 1_u32),
+            Colonnade::Substrait::SubstraitType.new(Colonnade::Substrait::TypeTag::VarChar, length: 255),
+            Colonnade::Substrait::SubstraitType.new(Colonnade::Substrait::TypeTag::Decimal, precision: 10, scale: 2),
+            Colonnade::Substrait::SubstraitType.new(Colonnade::Substrait::TypeTag::List, struct_types: [Colonnade::Substrait::SubstraitType.new(Colonnade::Substrait::TypeTag::String)]),
+            Colonnade::Substrait::SubstraitType.new(Colonnade::Substrait::TypeTag::Map, struct_types: [
+              Colonnade::Substrait::SubstraitType.new(Colonnade::Substrait::TypeTag::String),
+              Colonnade::Substrait::SubstraitType.new(Colonnade::Substrait::TypeTag::String),
             ]),
           ]
         )
-        complex_read = Querious::Substrait::ReadRel.new(base_schema: complex_ns, virtual_table: true)
-        complex_pm = Querious::Substrait::SubstraitPlan.new(relations: [Querious::Substrait::PlanRel.new(rel: complex_read)])
-        complex_lp = Querious::Substrait.from_bytes(complex_pm.to_protobuf, session)
+        complex_read = Colonnade::Substrait::ReadRel.new(base_schema: complex_ns, virtual_table: true)
+        complex_pm = Colonnade::Substrait::SubstraitPlan.new(relations: [Colonnade::Substrait::PlanRel.new(rel: complex_read)])
+        complex_lp = Colonnade::Substrait.from_bytes(complex_pm.to_protobuf, session)
         complex_lp.schema[0].data_type.should eq(Arrow::DataType.uint8)
         complex_lp.schema[1].data_type.should eq(Arrow::DataType.utf8_view)
         complex_lp.schema[2].data_type.should eq(Arrow::DataType.float64)
@@ -704,37 +704,37 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
         # Verify PrecisionTimestamp (ns) literal in ReadRel.best_effort_filter + ReadRel.filter
         # + FetchRel using Substrait 0.63 offset_expr (field 5) & count_expr (field 6)
         exts = [
-          Querious::Substrait::SimpleExtensionDeclaration.for_function(1_u32, 1_u32, "gte:pts_pts"),
-          Querious::Substrait::SimpleExtensionDeclaration.for_function(1_u32, 2_u32, "equal:i32_i32"),
+          Colonnade::Substrait::SimpleExtensionDeclaration.for_function(1_u32, 1_u32, "gte:pts_pts"),
+          Colonnade::Substrait::SimpleExtensionDeclaration.for_function(1_u32, 2_u32, "equal:i32_i32"),
         ]
-        base_ns = Querious::Substrait::NamedStruct.new(
+        base_ns = Colonnade::Substrait::NamedStruct.new(
           ["ts", "status", "label"],
           [
-            Querious::Substrait::SubstraitType.new(Querious::Substrait::TypeTag::PrecisionTimestamp, precision: 9),
-            Querious::Substrait::SubstraitType.new(Querious::Substrait::TypeTag::I32),
-            Querious::Substrait::SubstraitType.new(Querious::Substrait::TypeTag::VarChar, length: 255),
+            Colonnade::Substrait::SubstraitType.new(Colonnade::Substrait::TypeTag::PrecisionTimestamp, precision: 9),
+            Colonnade::Substrait::SubstraitType.new(Colonnade::Substrait::TypeTag::I32),
+            Colonnade::Substrait::SubstraitType.new(Colonnade::Substrait::TypeTag::VarChar, length: 255),
           ]
         )
-        ts_filter = Querious::Substrait::ScalarFunctionExpression.new(1_u32, [
-          Querious::Substrait::FunctionArgument.new(value: Querious::Substrait::FieldReferenceExpression.new(0)),
-          Querious::Substrait::FunctionArgument.new(
-            value: Querious::Substrait::LiteralExpression.new(
-              Querious::Substrait::LiteralKind::PrecisionTimestamp,
+        ts_filter = Colonnade::Substrait::ScalarFunctionExpression.new(1_u32, [
+          Colonnade::Substrait::FunctionArgument.new(value: Colonnade::Substrait::FieldReferenceExpression.new(0)),
+          Colonnade::Substrait::FunctionArgument.new(
+            value: Colonnade::Substrait::LiteralExpression.new(
+              Colonnade::Substrait::LiteralKind::PrecisionTimestamp,
               2_000_000_000_i64,
               precision: 9
             )
           ),
         ])
-        status_filter = Querious::Substrait::ScalarFunctionExpression.new(2_u32, [
-          Querious::Substrait::FunctionArgument.new(value: Querious::Substrait::FieldReferenceExpression.new(1)),
-          Querious::Substrait::FunctionArgument.new(
-            value: Querious::Substrait::LiteralExpression.new(
-              Querious::Substrait::LiteralKind::I32,
+        status_filter = Colonnade::Substrait::ScalarFunctionExpression.new(2_u32, [
+          Colonnade::Substrait::FunctionArgument.new(value: Colonnade::Substrait::FieldReferenceExpression.new(1)),
+          Colonnade::Substrait::FunctionArgument.new(
+            value: Colonnade::Substrait::LiteralExpression.new(
+              Colonnade::Substrait::LiteralKind::I32,
               2_i32
             )
           ),
         ])
-        read_rel = Querious::Substrait::ReadRel.new(
+        read_rel = Colonnade::Substrait::ReadRel.new(
           base_schema: base_ns,
           named_table: ["main", "events"],
           filter: status_filter,
@@ -742,28 +742,28 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
         )
 
         # Manually encode Substrait 0.63 FetchRel with offset_expr (field 5 = 1) and count_expr (field 6 = 1)
-        fetch_inner = Querious::Substrait::ProtoWriter.new
-        fetch_inner.write_message_field(1, Querious::Substrait::RelCommon.direct.to_proto)
+        fetch_inner = Colonnade::Substrait::ProtoWriter.new
+        fetch_inner.write_message_field(1, Colonnade::Substrait::RelCommon.direct.to_proto)
         fetch_inner.write_message_field(2, read_rel.to_proto)
-        fetch_inner.write_message_field(5, Querious::Substrait::LiteralExpression.new(Querious::Substrait::LiteralKind::I64, 1_i64).to_proto)
-        fetch_inner.write_message_field(6, Querious::Substrait::LiteralExpression.new(Querious::Substrait::LiteralKind::I64, 1_i64).to_proto)
-        fetch_outer = Querious::Substrait::ProtoWriter.new
+        fetch_inner.write_message_field(5, Colonnade::Substrait::LiteralExpression.new(Colonnade::Substrait::LiteralKind::I64, 1_i64).to_proto)
+        fetch_inner.write_message_field(6, Colonnade::Substrait::LiteralExpression.new(Colonnade::Substrait::LiteralKind::I64, 1_i64).to_proto)
+        fetch_outer = Colonnade::Substrait::ProtoWriter.new
         fetch_outer.write_message_field(3, fetch_inner.to_slice)
-        fetch_rel = Querious::Substrait::Rel.from_proto(fetch_outer.to_slice)
+        fetch_rel = Colonnade::Substrait::Rel.from_proto(fetch_outer.to_slice)
 
         # DataFusion ProjectRel mixing an input column (index 2 = label) and an appended expression (index 3 = ts)
-        proj_rel = Querious::Substrait::ProjectRel.new(
+        proj_rel = Colonnade::Substrait::ProjectRel.new(
           fetch_rel,
-          [Querious::Substrait::FieldReferenceExpression.new(0).as(Querious::Substrait::Expression)],
-          Querious::Substrait::RelCommon.emit([2, 3])
+          [Colonnade::Substrait::FieldReferenceExpression.new(0).as(Colonnade::Substrait::Expression)],
+          Colonnade::Substrait::RelCommon.emit([2, 3])
         )
-        root = Querious::Substrait::RelRoot.new(proj_rel, ["error_label", "event_ts"])
-        plan_msg = Querious::Substrait::SubstraitPlan.new(
+        root = Colonnade::Substrait::RelRoot.new(proj_rel, ["error_label", "event_ts"])
+        plan_msg = Colonnade::Substrait::SubstraitPlan.new(
           extensions: exts,
-          relations: [Querious::Substrait::PlanRel.new(root: root)]
+          relations: [Colonnade::Substrait::PlanRel.new(root: root)]
         )
 
-        decoded = Querious::Substrait.from_bytes(plan_msg.to_protobuf, session)
+        decoded = Colonnade::Substrait.from_bytes(plan_msg.to_protobuf, session)
         batches = session.collect(decoded)
         begin
           col_names, col_types, rows = collect_rows_as_strings(batches)
@@ -785,7 +785,7 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
 
   it "decodes Substrait v0.50+ AggregateRel with grouping_expressions + expression_references, filtered measures, and RelRoot names" do
     with_checked_pool do |pool|
-      session = Querious::Session.new(Querious::RuntimeEnv.new(memory_pool: pool))
+      session = Colonnade::Session.new(Colonnade::RuntimeEnv.new(memory_pool: pool))
       batch = Arrow::RecordBatch.new(sales_schema, [
         Arrow::Int64Array.from_values([1_i64, 2_i64, 3_i64, 4_i64], pool: pool, data_type: Arrow::DataType.timestamp),
         Arrow::Utf8ViewArray.from_nullable(["east", "west", "east", "west"], pool: pool),
@@ -797,75 +797,75 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
 
       begin
         exts = [
-          Querious::Substrait::SimpleExtensionDeclaration.for_function(1_u32, 1_u32, "count:any"),
-          Querious::Substrait::SimpleExtensionDeclaration.for_function(1_u32, 2_u32, "sum:i64"),
-          Querious::Substrait::SimpleExtensionDeclaration.for_function(1_u32, 3_u32, "approx_percentile_cont:fp64_fp64"),
-          Querious::Substrait::SimpleExtensionDeclaration.for_function(1_u32, 4_u32, "equal:bool_bool"),
+          Colonnade::Substrait::SimpleExtensionDeclaration.for_function(1_u32, 1_u32, "count:any"),
+          Colonnade::Substrait::SimpleExtensionDeclaration.for_function(1_u32, 2_u32, "sum:i64"),
+          Colonnade::Substrait::SimpleExtensionDeclaration.for_function(1_u32, 3_u32, "approx_percentile_cont:fp64_fp64"),
+          Colonnade::Substrait::SimpleExtensionDeclaration.for_function(1_u32, 4_u32, "equal:bool_bool"),
         ]
 
-        base_ns = Querious::Substrait::NamedStruct.new(
+        base_ns = Colonnade::Substrait::NamedStruct.new(
           ["ts", "region", "amount", "qty", "active"],
           [
-            Querious::Substrait::SubstraitType.new(Querious::Substrait::TypeTag::PrecisionTimestamp, precision: 9),
-            Querious::Substrait::SubstraitType.new(Querious::Substrait::TypeTag::String),
-            Querious::Substrait::SubstraitType.new(Querious::Substrait::TypeTag::FP64),
-            Querious::Substrait::SubstraitType.new(Querious::Substrait::TypeTag::I64),
-            Querious::Substrait::SubstraitType.new(Querious::Substrait::TypeTag::Boolean),
+            Colonnade::Substrait::SubstraitType.new(Colonnade::Substrait::TypeTag::PrecisionTimestamp, precision: 9),
+            Colonnade::Substrait::SubstraitType.new(Colonnade::Substrait::TypeTag::String),
+            Colonnade::Substrait::SubstraitType.new(Colonnade::Substrait::TypeTag::FP64),
+            Colonnade::Substrait::SubstraitType.new(Colonnade::Substrait::TypeTag::I64),
+            Colonnade::Substrait::SubstraitType.new(Colonnade::Substrait::TypeTag::Boolean),
           ]
         )
-        read_rel = Querious::Substrait::ReadRel.new(base_schema: base_ns, named_table: ["sales"])
+        read_rel = Colonnade::Substrait::ReadRel.new(base_schema: base_ns, named_table: ["sales"])
 
         # Substrait v0.50+ style: grouping_expressions on AggregateRel (field 5) referenced by expression_references (field 2)
-        grouping = Querious::Substrait::AggregateGrouping.new(
-          grouping_expressions: [] of Querious::Substrait::Expression,
+        grouping = Colonnade::Substrait::AggregateGrouping.new(
+          grouping_expressions: [] of Colonnade::Substrait::Expression,
           expression_references: [0]
         )
-        active_filter = Querious::Substrait::ScalarFunctionExpression.new(4_u32, [
-          Querious::Substrait::FunctionArgument.new(value: Querious::Substrait::FieldReferenceExpression.new(4)),
-          Querious::Substrait::FunctionArgument.new(value: Querious::Substrait::LiteralExpression.new(Querious::Substrait::LiteralKind::Boolean, true)),
+        active_filter = Colonnade::Substrait::ScalarFunctionExpression.new(4_u32, [
+          Colonnade::Substrait::FunctionArgument.new(value: Colonnade::Substrait::FieldReferenceExpression.new(4)),
+          Colonnade::Substrait::FunctionArgument.new(value: Colonnade::Substrait::LiteralExpression.new(Colonnade::Substrait::LiteralKind::Boolean, true)),
         ])
 
         measures = [
           # count:any with 0 args -> CountAll
-          Querious::Substrait::AggregateMeasure.new(
-            Querious::Substrait::AggregateFunction.new(1_u32, [] of Querious::Substrait::FunctionArgument)
+          Colonnade::Substrait::AggregateMeasure.new(
+            Colonnade::Substrait::AggregateFunction.new(1_u32, [] of Colonnade::Substrait::FunctionArgument)
           ),
           # sum:i64(qty) FILTER (WHERE active = true)
-          Querious::Substrait::AggregateMeasure.new(
-            Querious::Substrait::AggregateFunction.new(2_u32, [
-              Querious::Substrait::FunctionArgument.new(value: Querious::Substrait::FieldReferenceExpression.new(3)),
+          Colonnade::Substrait::AggregateMeasure.new(
+            Colonnade::Substrait::AggregateFunction.new(2_u32, [
+              Colonnade::Substrait::FunctionArgument.new(value: Colonnade::Substrait::FieldReferenceExpression.new(3)),
             ]),
             filter: active_filter
           ),
           # approx_percentile_cont:fp64_fp64(amount, 0.95) -> mapped gracefully
-          Querious::Substrait::AggregateMeasure.new(
-            Querious::Substrait::AggregateFunction.new(3_u32, [
-              Querious::Substrait::FunctionArgument.new(value: Querious::Substrait::FieldReferenceExpression.new(2)),
-              Querious::Substrait::FunctionArgument.new(value: Querious::Substrait::LiteralExpression.new(Querious::Substrait::LiteralKind::FP64, 0.95)),
+          Colonnade::Substrait::AggregateMeasure.new(
+            Colonnade::Substrait::AggregateFunction.new(3_u32, [
+              Colonnade::Substrait::FunctionArgument.new(value: Colonnade::Substrait::FieldReferenceExpression.new(2)),
+              Colonnade::Substrait::FunctionArgument.new(value: Colonnade::Substrait::LiteralExpression.new(Colonnade::Substrait::LiteralKind::FP64, 0.95)),
             ])
           ),
         ]
 
         # Emit reorders columns: [0: region, 2: active_qty, 1: total_rows, 3: p95_amt]
-        agg_rel = Querious::Substrait::AggregateRel.new(
+        agg_rel = Colonnade::Substrait::AggregateRel.new(
           input: read_rel,
           groupings: [grouping],
           measures: measures,
-          grouping_expressions: [Querious::Substrait::FieldReferenceExpression.new(1).as(Querious::Substrait::Expression)],
-          common: Querious::Substrait::RelCommon.emit([0, 2, 1, 3])
+          grouping_expressions: [Colonnade::Substrait::FieldReferenceExpression.new(1).as(Colonnade::Substrait::Expression)],
+          common: Colonnade::Substrait::RelCommon.emit([0, 2, 1, 3])
         )
-        sort_rel = Querious::Substrait::SortRel.new(
+        sort_rel = Colonnade::Substrait::SortRel.new(
           agg_rel,
-          [Querious::Substrait::SortField.new(Querious::Substrait::FieldReferenceExpression.new(0), Querious::Substrait::SortDirection::AscNullsLast)]
+          [Colonnade::Substrait::SortField.new(Colonnade::Substrait::FieldReferenceExpression.new(0), Colonnade::Substrait::SortDirection::AscNullsLast)]
         )
         # RelRoot.names applies aliases onto a non-Projection root (SortRel)
-        root = Querious::Substrait::RelRoot.new(sort_rel, ["region", "active_qty", "total_rows", "p95_amt"])
-        plan_msg = Querious::Substrait::SubstraitPlan.new(
+        root = Colonnade::Substrait::RelRoot.new(sort_rel, ["region", "active_qty", "total_rows", "p95_amt"])
+        plan_msg = Colonnade::Substrait::SubstraitPlan.new(
           extensions: exts,
-          relations: [Querious::Substrait::PlanRel.new(root: root)]
+          relations: [Colonnade::Substrait::PlanRel.new(root: root)]
         )
 
-        decoded = Querious::Substrait.from_bytes(plan_msg.to_protobuf, session)
+        decoded = Colonnade::Substrait.from_bytes(plan_msg.to_protobuf, session)
         out = session.collect(decoded)
         begin
           out.size.should eq(1)
@@ -886,66 +886,66 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
 
   it "decodes DataFusion 54 extended Literal variants (VarChar, FixedChar, Decimal, Interval, Null, EmptyList/Map) and FieldReference roots" do
     # VarChar (field 22)
-    vc = Querious::Substrait::ProtoWriter.new
+    vc = Colonnade::Substrait::ProtoWriter.new
     vc.write_string_field_always(1, "hello")
     vc.write_uint32_field(2, 16_u32)
-    w = Querious::Substrait::ProtoWriter.new
+    w = Colonnade::Substrait::ProtoWriter.new
     w.write_message_field(22, vc.to_slice)
-    lit_vc = Querious::Substrait::LiteralExpression.from_proto_inner(w.to_slice)
-    lit_vc.kind.should eq(Querious::Substrait::LiteralKind::VarChar)
+    lit_vc = Colonnade::Substrait::LiteralExpression.from_proto_inner(w.to_slice)
+    lit_vc.kind.should eq(Colonnade::Substrait::LiteralKind::VarChar)
     lit_vc.value.should eq("hello")
 
     # FixedChar (field 21)
-    w2 = Querious::Substrait::ProtoWriter.new
+    w2 = Colonnade::Substrait::ProtoWriter.new
     w2.write_string_field_always(21, "abc")
-    lit_fc = Querious::Substrait::LiteralExpression.from_proto_inner(w2.to_slice)
-    lit_fc.kind.should eq(Querious::Substrait::LiteralKind::FixedChar)
+    lit_fc = Colonnade::Substrait::LiteralExpression.from_proto_inner(w2.to_slice)
+    lit_fc.kind.should eq(Colonnade::Substrait::LiteralKind::FixedChar)
     lit_fc.value.should eq("abc")
 
     # Decimal (field 24): 12345 with scale 2 -> 123.45
     raw_dec = Bytes.new(16, 0_u8)
     IO::ByteFormat::LittleEndian.encode(12345_i64, raw_dec[0, 8])
-    dec = Querious::Substrait::ProtoWriter.new
+    dec = Colonnade::Substrait::ProtoWriter.new
     dec.write_bytes_field_always(1, raw_dec)
     dec.write_int32_field(2, 10)
     dec.write_int32_field(3, 2)
-    w3 = Querious::Substrait::ProtoWriter.new
+    w3 = Colonnade::Substrait::ProtoWriter.new
     w3.write_message_field(24, dec.to_slice)
-    lit_dec = Querious::Substrait::LiteralExpression.from_proto_inner(w3.to_slice)
-    lit_dec.kind.should eq(Querious::Substrait::LiteralKind::Decimal)
+    lit_dec = Colonnade::Substrait::LiteralExpression.from_proto_inner(w3.to_slice)
+    lit_dec.kind.should eq(Colonnade::Substrait::LiteralKind::Decimal)
     lit_dec.value.as(Float64).should be_close(123.45, 1e-9)
 
     # IntervalDayToSecond (field 20): 1 day + 5 seconds + 500 ms (precision 3)
-    iv = Querious::Substrait::ProtoWriter.new
+    iv = Colonnade::Substrait::ProtoWriter.new
     iv.write_int32_field(1, 1)
     iv.write_int32_field(2, 5)
     iv.write_int64_field(4, 500_i64)
     iv.write_int32_field(5, 3)
-    w4 = Querious::Substrait::ProtoWriter.new
+    w4 = Colonnade::Substrait::ProtoWriter.new
     w4.write_message_field(20, iv.to_slice)
-    lit_iv = Querious::Substrait::LiteralExpression.from_proto_inner(w4.to_slice)
-    lit_iv.kind.should eq(Querious::Substrait::LiteralKind::IntervalDayToSecond)
+    lit_iv = Colonnade::Substrait::LiteralExpression.from_proto_inner(w4.to_slice)
+    lit_iv.kind.should eq(Colonnade::Substrait::LiteralKind::IntervalDayToSecond)
     lit_iv.value.should eq(86_405_500_000_000_i64)
 
     # EmptyList (field 31) and EmptyMap (field 32)
-    w5 = Querious::Substrait::ProtoWriter.new
+    w5 = Colonnade::Substrait::ProtoWriter.new
     w5.write_message_field(31, Bytes.empty)
-    Querious::Substrait::LiteralExpression.from_proto_inner(w5.to_slice).kind.should eq(Querious::Substrait::LiteralKind::EmptyList)
+    Colonnade::Substrait::LiteralExpression.from_proto_inner(w5.to_slice).kind.should eq(Colonnade::Substrait::LiteralKind::EmptyList)
 
-    w6 = Querious::Substrait::ProtoWriter.new
+    w6 = Colonnade::Substrait::ProtoWriter.new
     w6.write_message_field(32, Bytes.empty)
-    Querious::Substrait::LiteralExpression.from_proto_inner(w6.to_slice).kind.should eq(Querious::Substrait::LiteralKind::EmptyMap)
+    Colonnade::Substrait::LiteralExpression.from_proto_inner(w6.to_slice).kind.should eq(Colonnade::Substrait::LiteralKind::EmptyMap)
 
     # FieldReference with root_reference (field 4), legacy empty field 3, and outer_reference (field 5)
-    fr_outer = Querious::Substrait::FieldReferenceExpression.new(3, root_reference: false, outer_reference_steps: 2_u32)
-    fr_decoded = Querious::Substrait::Expression.from_proto(fr_outer.to_proto).as(Querious::Substrait::FieldReferenceExpression)
+    fr_outer = Colonnade::Substrait::FieldReferenceExpression.new(3, root_reference: false, outer_reference_steps: 2_u32)
+    fr_decoded = Colonnade::Substrait::Expression.from_proto(fr_outer.to_proto).as(Colonnade::Substrait::FieldReferenceExpression)
     fr_decoded.field_index.should eq(3)
     fr_decoded.outer_reference_steps.should eq(2_u32)
   end
 
   it "round-trips SetOp (UNION, UNION ALL, INTERSECT, INTERSECT ALL, EXCEPT, EXCEPT ALL) via SetRel" do
     with_checked_pool do |pool|
-      session = Querious::Session.new(Querious::RuntimeEnv.new(memory_pool: pool))
+      session = Colonnade::Session.new(Colonnade::RuntimeEnv.new(memory_pool: pool))
       item_schema = Arrow::Schema.new([
         Arrow::Field.new("k", Arrow::DataType.utf8_view, nullable: false),
         Arrow::Field.new("v", Arrow::DataType.int64, nullable: false),
@@ -963,25 +963,25 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
 
       begin
         [
-          {"SELECT k, v FROM left_items UNION SELECT k, v FROM right_items ORDER BY k ASC, v ASC", Querious::Substrait::SubstraitSetOp::UnionDistinct},
-          {"SELECT k, v FROM left_items UNION ALL SELECT k, v FROM right_items ORDER BY k ASC, v ASC", Querious::Substrait::SubstraitSetOp::UnionAll},
-          {"SELECT k, v FROM left_items INTERSECT SELECT k, v FROM right_items ORDER BY k ASC, v ASC", Querious::Substrait::SubstraitSetOp::IntersectionPrimary},
-          {"SELECT k, v FROM left_items INTERSECT ALL SELECT k, v FROM right_items ORDER BY k ASC, v ASC", Querious::Substrait::SubstraitSetOp::IntersectionMultisetAll},
-          {"SELECT k, v FROM left_items EXCEPT SELECT k, v FROM right_items ORDER BY k ASC, v ASC", Querious::Substrait::SubstraitSetOp::MinusPrimary},
-          {"SELECT k, v FROM left_items EXCEPT ALL SELECT k, v FROM right_items ORDER BY k ASC, v ASC", Querious::Substrait::SubstraitSetOp::MinusPrimaryAll},
+          {"SELECT k, v FROM left_items UNION SELECT k, v FROM right_items ORDER BY k ASC, v ASC", Colonnade::Substrait::SubstraitSetOp::UnionDistinct},
+          {"SELECT k, v FROM left_items UNION ALL SELECT k, v FROM right_items ORDER BY k ASC, v ASC", Colonnade::Substrait::SubstraitSetOp::UnionAll},
+          {"SELECT k, v FROM left_items INTERSECT SELECT k, v FROM right_items ORDER BY k ASC, v ASC", Colonnade::Substrait::SubstraitSetOp::IntersectionPrimary},
+          {"SELECT k, v FROM left_items INTERSECT ALL SELECT k, v FROM right_items ORDER BY k ASC, v ASC", Colonnade::Substrait::SubstraitSetOp::IntersectionMultisetAll},
+          {"SELECT k, v FROM left_items EXCEPT SELECT k, v FROM right_items ORDER BY k ASC, v ASC", Colonnade::Substrait::SubstraitSetOp::MinusPrimary},
+          {"SELECT k, v FROM left_items EXCEPT ALL SELECT k, v FROM right_items ORDER BY k ASC, v ASC", Colonnade::Substrait::SubstraitSetOp::MinusPrimaryAll},
         ].each do |sql, expected_op|
           original = session.sql(sql).build
-          msg = Querious::Substrait.to_plan_message(original)
+          msg = Colonnade::Substrait.to_plan_message(original)
           wire = msg.to_protobuf
-          reparsed = Querious::Substrait::SubstraitPlan.from_protobuf(wire)
+          reparsed = Colonnade::Substrait::SubstraitPlan.from_protobuf(wire)
 
           # Verify SortRel -> SetRel structure on wire
-          sort_rel = reparsed.relations[0].root.not_nil!.input.as(Querious::Substrait::SortRel)
-          set_rel = sort_rel.input.as(Querious::Substrait::SetRel)
+          sort_rel = reparsed.relations[0].root.not_nil!.input.as(Colonnade::Substrait::SortRel)
+          set_rel = sort_rel.input.as(Colonnade::Substrait::SetRel)
           set_rel.op.should eq(expected_op)
           set_rel.inputs.size.should eq(2)
 
-          decoded = Querious::Substrait.from_bytes(wire, session)
+          decoded = Colonnade::Substrait.from_bytes(wire, session)
           assert_plans_execute_identically(session, original, decoded)
         end
       ensure
@@ -993,7 +993,7 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
 
   it "round-trips CROSS JOIN via CrossRel and SELECT DISTINCT via zero-measure AggregateRel" do
     with_checked_pool do |pool|
-      session = Querious::Session.new(Querious::RuntimeEnv.new(memory_pool: pool))
+      session = Colonnade::Session.new(Colonnade::RuntimeEnv.new(memory_pool: pool))
       s1 = Arrow::Schema.new([
         Arrow::Field.new("a", Arrow::DataType.utf8_view, nullable: false),
       ])
@@ -1013,22 +1013,22 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
         # CROSS JOIN
         cross_sql = "SELECT lhs.a, rhs.b FROM lhs CROSS JOIN rhs ORDER BY a ASC, b ASC"
         cross_plan = session.sql(cross_sql).build
-        cross_wire = Querious::Substrait.to_bytes(cross_plan)
-        cross_msg = Querious::Substrait::SubstraitPlan.from_protobuf(cross_wire)
+        cross_wire = Colonnade::Substrait.to_bytes(cross_plan)
+        cross_msg = Colonnade::Substrait::SubstraitPlan.from_protobuf(cross_wire)
         # SortRel -> ProjectRel -> CrossRel
-        sort_rel = cross_msg.relations[0].root.not_nil!.input.as(Querious::Substrait::SortRel)
-        proj_rel = sort_rel.input.as(Querious::Substrait::ProjectRel)
-        proj_rel.input.should be_a(Querious::Substrait::CrossRel)
+        sort_rel = cross_msg.relations[0].root.not_nil!.input.as(Colonnade::Substrait::SortRel)
+        proj_rel = sort_rel.input.as(Colonnade::Substrait::ProjectRel)
+        proj_rel.input.should be_a(Colonnade::Substrait::CrossRel)
 
-        cross_decoded = Querious::Substrait.from_bytes(cross_wire, session)
+        cross_decoded = Colonnade::Substrait.from_bytes(cross_wire, session)
         assert_plans_execute_identically(session, cross_plan, cross_decoded)
 
         # SELECT DISTINCT
         distinct_sql = "SELECT DISTINCT a FROM lhs ORDER BY a ASC"
         distinct_plan = session.sql(distinct_sql).build
-        distinct_wire = Querious::Substrait.to_bytes(distinct_plan)
-        distinct_decoded = Querious::Substrait.from_bytes(distinct_wire, session)
-        distinct_decoded.as(Querious::Plan::Sort).input.should be_a(Querious::Plan::Distinct)
+        distinct_wire = Colonnade::Substrait.to_bytes(distinct_plan)
+        distinct_decoded = Colonnade::Substrait.from_bytes(distinct_wire, session)
+        distinct_decoded.as(Colonnade::Plan::Sort).input.should be_a(Colonnade::Plan::Distinct)
         assert_plans_execute_identically(session, distinct_plan, distinct_decoded)
       ensure
         t1.release
@@ -1039,7 +1039,7 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
 
   it "round-trips Window functions (ROW_NUMBER, RANK, SUM/MIN/MAX with ROWS/RANGE frames, LAG/LEAD defaults)" do
     with_checked_pool do |pool|
-      session = Querious::Session.new(Querious::RuntimeEnv.new(memory_pool: pool))
+      session = Colonnade::Session.new(Colonnade::RuntimeEnv.new(memory_pool: pool))
       batch = Arrow::RecordBatch.new(sales_schema, [
         Arrow::Int64Array.from_values([1_i64, 2_i64, 3_i64, 4_i64, 5_i64], pool: pool, data_type: Arrow::DataType.timestamp),
         Arrow::Utf8ViewArray.from_nullable(["east", "east", "east", "west", "west"], pool: pool),
@@ -1067,21 +1067,21 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
         SQL
 
         original = session.sql(sql).build
-        wire = Querious::Substrait.to_bytes(original)
-        reparsed = Querious::Substrait::SubstraitPlan.from_protobuf(wire)
+        wire = Colonnade::Substrait.to_bytes(original)
+        reparsed = Colonnade::Substrait::SubstraitPlan.from_protobuf(wire)
 
         # Verify WindowFunctionExpressions exist in wire protobuf
         found_window_expr = false
-        rel : Querious::Substrait::Rel? = reparsed.relations[0].root.not_nil!.input
+        rel : Colonnade::Substrait::Rel? = reparsed.relations[0].root.not_nil!.input
         while r = rel
           case r
-          when Querious::Substrait::ProjectRel
-            if r.expressions.any?(&.is_a?(Querious::Substrait::WindowFunctionExpression))
+          when Colonnade::Substrait::ProjectRel
+            if r.expressions.any?(&.is_a?(Colonnade::Substrait::WindowFunctionExpression))
               found_window_expr = true
               break
             end
             rel = r.input
-          when Querious::Substrait::SortRel
+          when Colonnade::Substrait::SortRel
             rel = r.input
           else
             break
@@ -1089,7 +1089,7 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
         end
         found_window_expr.should be_true
 
-        decoded = Querious::Substrait.from_bytes(wire, session)
+        decoded = Colonnade::Substrait.from_bytes(wire, session)
         assert_plans_execute_identically(session, original, decoded)
       ensure
         tbl.release
@@ -1099,7 +1099,7 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
 
   it "round-trips SELECT without FROM, LIKE/ILIKE, IN lists, and statistical/sketch aggregates" do
     with_checked_pool do |pool|
-      session = Querious::Session.new(Querious::RuntimeEnv.new(memory_pool: pool))
+      session = Colonnade::Session.new(Colonnade::RuntimeEnv.new(memory_pool: pool))
       batch = Arrow::RecordBatch.new(sales_schema, [
         Arrow::Int64Array.from_values([1_i64, 2_i64, 3_i64, 4_i64, 5_i64], pool: pool, data_type: Arrow::DataType.timestamp),
         Arrow::Utf8ViewArray.from_nullable(["us-east", "us-west", "eu-west", "us-east", "ap-south"], pool: pool),
@@ -1112,7 +1112,7 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
       begin
         # SELECT without FROM
         no_from = session.sql("SELECT 40 + 2 AS answer, 'ok' AS status").build
-        no_from_rt = Querious::Substrait.from_bytes(Querious::Substrait.to_bytes(no_from), session)
+        no_from_rt = Colonnade::Substrait.from_bytes(Colonnade::Substrait.to_bytes(no_from), session)
         assert_plans_execute_identically(session, no_from, no_from_rt)
 
         # LIKE / ILIKE / IN list + new aggregates
@@ -1129,7 +1129,7 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
           WHERE region ILIKE '%WEST%' OR region IN ('us-east')
         SQL
         agg_plan = session.sql(agg_sql).build
-        agg_rt = Querious::Substrait.from_bytes(Querious::Substrait.to_bytes(agg_plan), session)
+        agg_rt = Colonnade::Substrait.from_bytes(Colonnade::Substrait.to_bytes(agg_plan), session)
         assert_plans_execute_identically(session, agg_plan, agg_rt)
       ensure
         tbl.release
@@ -1138,14 +1138,14 @@ describe "Querious Substrait Protobuf Plan Serialization & Deserialization" do
   end
 
   it "uses official Substrait algebra.proto SetRel.SetOp wire enum values" do
-    Querious::Substrait::SubstraitSetOp::Unspecified.value.should eq(0)
-    Querious::Substrait::SubstraitSetOp::MinusPrimary.value.should eq(1)
-    Querious::Substrait::SubstraitSetOp::MinusMultiset.value.should eq(2)
-    Querious::Substrait::SubstraitSetOp::IntersectionPrimary.value.should eq(3)
-    Querious::Substrait::SubstraitSetOp::IntersectionMultiset.value.should eq(4)
-    Querious::Substrait::SubstraitSetOp::UnionDistinct.value.should eq(5)
-    Querious::Substrait::SubstraitSetOp::UnionAll.value.should eq(6)
-    Querious::Substrait::SubstraitSetOp::MinusPrimaryAll.value.should eq(7)
-    Querious::Substrait::SubstraitSetOp::IntersectionMultisetAll.value.should eq(8)
+    Colonnade::Substrait::SubstraitSetOp::Unspecified.value.should eq(0)
+    Colonnade::Substrait::SubstraitSetOp::MinusPrimary.value.should eq(1)
+    Colonnade::Substrait::SubstraitSetOp::MinusMultiset.value.should eq(2)
+    Colonnade::Substrait::SubstraitSetOp::IntersectionPrimary.value.should eq(3)
+    Colonnade::Substrait::SubstraitSetOp::IntersectionMultiset.value.should eq(4)
+    Colonnade::Substrait::SubstraitSetOp::UnionDistinct.value.should eq(5)
+    Colonnade::Substrait::SubstraitSetOp::UnionAll.value.should eq(6)
+    Colonnade::Substrait::SubstraitSetOp::MinusPrimaryAll.value.should eq(7)
+    Colonnade::Substrait::SubstraitSetOp::IntersectionMultisetAll.value.should eq(8)
   end
 end
