@@ -1,18 +1,18 @@
-name: querious-substrait
+name: colonnade-substrait
 version: 0.1.0
 
 authors:
   - Stephen Belanger
 
 description: |
-  Substrait Protobuf LogicalPlan serializer and deserializer for Querious.
+  Substrait Protobuf LogicalPlan serializer and deserializer for Colonnade.
 
 crystal: '>= 1.22.0'
 license: MIT
 
 dependencies:
-  querious-engine:
-    github: querious-cr/engine
+  colonnade-engine:
+    github: colonnade-cr/engine
     branch: main
   protobuf:
     github: Qard/protobuf.cr
