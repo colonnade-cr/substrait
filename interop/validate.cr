@@ -1,19 +1,19 @@
 require "file_utils"
-require "../src/colonnade-substrait"
+require "../src/queryflow-substrait"
 
-# Self-contained external validation suite for colonnade-substrait:
+# Self-contained external validation suite for queryflow-substrait:
 # Bidirectional Substrait Protobuf validation against official Rust `substrait` 0.66 + `prost` 0.14:
 #   - Direction 1 (Crystal -> Rust substrait::proto::Plan): serializes 5 diverse
-#     Colonnade logical plans covering ReadRel, FilterRel, ProjectRel, AggregateRel,
+#     QueryFlow logical plans covering ReadRel, FilterRel, ProjectRel, AggregateRel,
 #     JoinRel, SortRel, FetchRel, and SetRel -> Rust decodes with official
 #     `substrait::proto::Plan::decode` and verifies exact relation trees,
 #     schemas, extensions, and node payloads.
 #   - Direction 2 (Rust substrait::proto::Plan -> Crystal): Rust builds 4 official
 #     Substrait protobuf plans (Filter+Project, Aggregate, Sort+Fetch, Join) ->
-#     Crystal deserializes via `Colonnade::Substrait.from_bytes`, executes via
-#     `Colonnade::Session`, asserts exact query results, and verifies 0 MemoryPool leaks.
+#     Crystal deserializes via `QueryFlow::Substrait.from_bytes`, executes via
+#     `QueryFlow::Session`, asserts exact query results, and verifies 0 MemoryPool leaks.
 #
-# Run from shards/colonnade-substrait:
+# Run from shards/queryflow-substrait:
 #   crystal run -Dexecution_context interop/validate.cr
 
 RS_DIR = File.join(__DIR__, "rs")
@@ -87,18 +87,18 @@ def collect_rows(batches : Array(Arrow::RecordBatch)) : {Array(String), Array(Ar
 end
 
 puts "========================================================================"
-puts "colonnade-substrait External Interop Validation vs. Rust substrait 0.66"
+puts "queryflow-substrait External Interop Validation vs. Rust substrait 0.66"
 puts "========================================================================"
 
 t0 = Time.instant
-work_dir = File.tempname("colonnade_substrait_interop")
+work_dir = File.tempname("queryflow_substrait_interop")
 Dir.mkdir_p(work_dir)
 
 begin
   rust_bin = ensure_rust_helper!
 
   pool = Arrow::MemoryPool.new
-  session = Colonnade::Session.new(Colonnade::RuntimeEnv.new(memory_pool: pool))
+  session = QueryFlow::Session.new(QueryFlow::RuntimeEnv.new(memory_pool: pool))
 
   sales_schema = Arrow::Schema.new([
     Arrow::Field.new("region", Arrow::DataType.utf8_view, nullable: true),
@@ -155,7 +155,7 @@ begin
       FROM sales
       WHERE qty > 1 AND region IS NOT NULL
     SQL
-    File.write(File.join(work_dir, "crystal_filter_project.pb"), Colonnade::Substrait.to_bytes(p_filter_proj))
+    File.write(File.join(work_dir, "crystal_filter_project.pb"), QueryFlow::Substrait.to_bytes(p_filter_proj))
 
     p_agg = session.sql(<<-SQL).build
       SELECT
@@ -169,7 +169,7 @@ begin
       HAVING SUM(amount) >= 20.0
       ORDER BY region ASC
     SQL
-    File.write(File.join(work_dir, "crystal_aggregate.pb"), Colonnade::Substrait.to_bytes(p_agg))
+    File.write(File.join(work_dir, "crystal_aggregate.pb"), QueryFlow::Substrait.to_bytes(p_agg))
 
     p_sort_fetch = session.sql(<<-SQL).build
       SELECT region, amount, qty
@@ -177,7 +177,7 @@ begin
       ORDER BY amount DESC, qty ASC
       LIMIT 3 OFFSET 1
     SQL
-    File.write(File.join(work_dir, "crystal_sort_fetch.pb"), Colonnade::Substrait.to_bytes(p_sort_fetch))
+    File.write(File.join(work_dir, "crystal_sort_fetch.pb"), QueryFlow::Substrait.to_bytes(p_sort_fetch))
 
     p_join = session.sql(<<-SQL).build
       SELECT o.order_id, u.name, o.total
@@ -185,14 +185,14 @@ begin
       INNER JOIN users u ON o.user_id = u.id
       ORDER BY o.order_id ASC
     SQL
-    File.write(File.join(work_dir, "crystal_join.pb"), Colonnade::Substrait.to_bytes(p_join))
+    File.write(File.join(work_dir, "crystal_join.pb"), QueryFlow::Substrait.to_bytes(p_join))
 
     p_union = session.sql(<<-SQL).build
       SELECT region, amount FROM sales
       UNION ALL
       SELECT region, amount FROM sales_archive
     SQL
-    File.write(File.join(work_dir, "crystal_set_union.pb"), Colonnade::Substrait.to_bytes(p_union))
+    File.write(File.join(work_dir, "crystal_set_union.pb"), QueryFlow::Substrait.to_bytes(p_union))
 
     code, out_s, err_s = run_cmd(rust_bin, ["verify-crystal", work_dir])
     raise "Rust verify-crystal failed (exit=#{code}):\n#{err_s}\n#{out_s}" unless code == 0
@@ -207,7 +207,7 @@ begin
 
     # 2a. Read + Filter + Project + Sort
     fp_bytes = File.read(File.join(work_dir, "rust_read_filter_project.pb")).to_slice
-    fp_plan = Colonnade::Substrait.from_bytes(fp_bytes, session)
+    fp_plan = QueryFlow::Substrait.from_bytes(fp_bytes, session)
     fp_batches = session.collect(fp_plan)
     begin
       names, rows = collect_rows(fp_batches)
@@ -223,7 +223,7 @@ begin
 
     # 2b. Read + Filter + Aggregate + Sort
     agg_bytes = File.read(File.join(work_dir, "rust_read_aggregate.pb")).to_slice
-    agg_plan = Colonnade::Substrait.from_bytes(agg_bytes, session)
+    agg_plan = QueryFlow::Substrait.from_bytes(agg_bytes, session)
     agg_batches = session.collect(agg_plan)
     begin
       names, rows = collect_rows(agg_batches)
@@ -240,7 +240,7 @@ begin
 
     # 2c. Read + Sort + Fetch (offset=1, count=3)
     sf_bytes = File.read(File.join(work_dir, "rust_read_sort_fetch.pb")).to_slice
-    sf_plan = Colonnade::Substrait.from_bytes(sf_bytes, session)
+    sf_plan = QueryFlow::Substrait.from_bytes(sf_bytes, session)
     sf_batches = session.collect(sf_plan)
     begin
       names, rows = collect_rows(sf_batches)
@@ -256,7 +256,7 @@ begin
 
     # 2d. Join + Project + Sort
     join_bytes = File.read(File.join(work_dir, "rust_join.pb")).to_slice
-    join_plan = Colonnade::Substrait.from_bytes(join_bytes, session)
+    join_plan = QueryFlow::Substrait.from_bytes(join_bytes, session)
     join_batches = session.collect(join_plan)
     begin
       names, rows = collect_rows(join_batches)
@@ -283,9 +283,9 @@ begin
   puts "  · MemoryPool leak check: 0 bytes / 0 live allocations leaked"
 
   elapsed_ms = (Time.instant - t0).total_milliseconds.round(1)
-  puts "=> PASS colonnade-substrait (5 Crystal->Rust + 4 Rust->Crystal executed plans, 0 leaks, #{elapsed_ms}ms)"
+  puts "=> PASS queryflow-substrait (5 Crystal->Rust + 4 Rust->Crystal executed plans, 0 leaks, #{elapsed_ms}ms)"
 rescue ex
-  puts "=> FAIL colonnade-substrait: #{ex.class}: #{ex.message}"
+  puts "=> FAIL queryflow-substrait: #{ex.class}: #{ex.message}"
   exit 1
 ensure
   FileUtils.rm_rf(work_dir)

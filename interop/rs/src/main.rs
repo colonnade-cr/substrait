@@ -144,7 +144,7 @@ fn decode_plan(path: &Path) -> Result<(Plan, RelRoot)> {
         .version
         .as_ref()
         .ok_or_else(|| anyhow!("{:?} missing Version", path))?;
-    if ver.producer != "colonnade-0.1.0" {
+    if ver.producer != "queryflow-0.1.0" {
         bail!("{:?} unexpected producer: {:?}", path, ver.producer);
     }
     if plan.relations.len() != 1 {
