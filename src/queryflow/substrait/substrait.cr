@@ -66,10 +66,12 @@ module QueryFlow
 
     # :nodoc:
     class ProtoWriter < ::Protobuf::Writer
+      # Writes a string field unconditionally, including when `str` is empty.
       def write_string_field_always(field_num : Int32, str : String) : Nil
         write_string_field(field_num, str, emit_empty: true)
       end
 
+      # Writes a bytes field unconditionally, including when `bytes` is empty.
       def write_bytes_field_always(field_num : Int32, bytes : Bytes) : Nil
         write_bytes_field(field_num, bytes, emit_empty: true)
       end
@@ -77,6 +79,7 @@ module QueryFlow
 
     # :nodoc:
     class ProtoReader < ::Protobuf::Reader
+      # Reads packed or unpacked varint `Int32` values into `dest`, skipping unrecognized wire types.
       def read_packed_int32(wire_type : UInt8, dest : Array(Int32)) : Nil
         case wire_type
         when ::Protobuf::WIRE_VARINT, ::Protobuf::WIRE_LEN
@@ -804,6 +807,7 @@ module QueryFlow
         decode_from(SliceReader.new(bytes))
       end
 
+      # Decodes the inner fields of a `substrait.Type` variant identified by `tag`.
       private def self.decode_variant(tag : TypeTag, r : SliceReader) : SubstraitType
         var_ref = 0_u32
         nullability = Nullability::Unspecified
@@ -3095,6 +3099,8 @@ module QueryFlow
         decode_inner(SliceReader.new(bytes))
       end
 
+      # Extracts an `Int64` offset or count from a Substrait `FetchRel` literal expression,
+      # returning `default_on_null` for null literals.
       private def self.extract_int64_expr(expr : Expression, default_on_null : Int64) : Int64
         unless expr.is_a?(LiteralExpression)
           raise UnsupportedError.new("FetchRel only supports literal offset/count expressions")
@@ -3779,6 +3785,7 @@ module QueryFlow
         @extensions = [] of SimpleExtensionDeclaration
         @next_anchor = 1_u32
 
+        # Encodes `plan` into a complete `SubstraitPlan` with interned extension URIs and declarations.
         def encode(plan : LogicalPlan) : SubstraitPlan
           root_rel = encode_rel(plan)
           root = RelRoot.new(root_rel, plan.schema.column_names)
@@ -3790,6 +3797,7 @@ module QueryFlow
           )
         end
 
+        # Interns extension `uri` and returns its plan-local `extension_uri_anchor`.
         private def intern_uri(uri : String) : UInt32
           @uri_anchors[uri]? || begin
             anchor = (@extension_uris.size + 1).to_u32
@@ -3799,6 +3807,7 @@ module QueryFlow
           end
         end
 
+        # Interns function `name` under extension `uri` and returns its `function_anchor`.
         private def intern_function(uri : String, name : String) : UInt32
           key = {uri, name}
           @fn_anchors[key]? || begin
@@ -3811,6 +3820,7 @@ module QueryFlow
           end
         end
 
+        # Interns custom type `name` under extension `uri` and returns its `type_anchor`.
         private def intern_type(uri : String, name : String) : UInt32
           key = {uri, name}
           @type_anchors[key]? || begin
@@ -3823,6 +3833,7 @@ module QueryFlow
           end
         end
 
+        # Recursively encodes a `QueryFlow::LogicalPlan` node into its corresponding Substrait `Rel`.
         private def encode_rel(plan : LogicalPlan) : Rel
           case plan
           when Plan::TableScan
@@ -3860,6 +3871,7 @@ module QueryFlow
           end
         end
 
+        # Encodes `Plan::Distinct` as a measure-free `AggregateRel` grouping on all input columns.
         private def encode_distinct(plan : Plan::Distinct) : Rel
           inp_rel = encode_rel(plan.input)
           in_schema = plan.input.schema
@@ -3870,6 +3882,7 @@ module QueryFlow
           AggregateRel.new(inp_rel, groupings, [] of AggregateMeasure)
         end
 
+        # Encodes `Plan::SetOp` (`UNION`, `INTERSECT`, `EXCEPT`) as a Substrait `SetRel`.
         private def encode_set_op(plan : Plan::SetOp) : Rel
           op = case plan.kind
                when .union?
@@ -3884,6 +3897,7 @@ module QueryFlow
           SetRel.new([encode_rel(plan.left), encode_rel(plan.right)], op)
         end
 
+        # Encodes `Plan::Window` as a `ProjectRel` with `RelCommon.direct` appending window expressions.
         private def encode_window(plan : Plan::Window) : Rel
           inp_rel = encode_rel(plan.input)
           in_schema = plan.input.schema
@@ -3895,6 +3909,7 @@ module QueryFlow
           ProjectRel.new(inp_rel, exprs, RelCommon.direct)
         end
 
+        # Encodes a `WindowExpr` into a Substrait `WindowFunctionExpression`.
         private def encode_window_function(we : WindowExpr, schema : Arrow::Schema) : WindowFunctionExpression
           uri, fn_name = case we.func
                          when .row_number? then {URI_WINDOW_FNS, "row_number"}
@@ -3945,6 +3960,7 @@ module QueryFlow
           )
         end
 
+        # Converts a SQL `SqlParser::WindowFrameBound` into a Substrait `WindowBound`.
         private def encode_window_bound(b : SqlParser::WindowFrameBound) : WindowBound
           case b.kind
           when .unbounded_preceding?, .unbounded_following?
@@ -3960,6 +3976,7 @@ module QueryFlow
           end
         end
 
+        # Encodes `Plan::TableScan` as a `ReadRel` (wrapped in `FetchRel` when `fetch` is set).
         private def encode_table_scan(plan : Plan::TableScan) : Rel
           provider_schema = plan.provider.schema
           base = encode_schema(provider_schema)
@@ -3990,6 +4007,7 @@ module QueryFlow
           end
         end
 
+        # Encodes `Plan::Projection` as a `ProjectRel` with an explicit `RelCommon.emit` mapping.
         private def encode_projection(plan : Plan::Projection) : Rel
           inp_rel = encode_rel(plan.input)
           in_schema = plan.input.schema
@@ -4002,6 +4020,7 @@ module QueryFlow
           ProjectRel.new(inp_rel, exprs, RelCommon.emit(mapping))
         end
 
+        # Encodes `Plan::Aggregate` as a Substrait `AggregateRel`.
         private def encode_aggregate(plan : Plan::Aggregate) : Rel
           if plan.window
             raise UnsupportedError.new("Substrait AggregateRel does not support streaming Tumble/Hop windows")
@@ -4027,6 +4046,7 @@ module QueryFlow
           AggregateRel.new(inp_rel, groupings, measures, grouping_exprs)
         end
 
+        # Encodes an `AggregateExpr` into a Substrait `AggregateFunction`.
         private def encode_aggregate_function(expr : AggregateExpr, schema : Arrow::Schema) : AggregateFunction
           invocation = AggregationInvocation::All
           uri, fn_name = case expr.func
@@ -4073,6 +4093,7 @@ module QueryFlow
           )
         end
 
+        # Encodes `Plan::Join` into a Substrait `JoinRel` combining equi-join keys and residual filter.
         private def encode_join(plan : Plan::Join) : Rel
           left_rel = encode_rel(plan.left)
           right_rel = encode_rel(plan.right)
@@ -4125,6 +4146,7 @@ module QueryFlow
           JoinRel.new(left_rel, right_rel, expression: join_expr, join_type: jtype)
         end
 
+        # Encodes `Plan::Sort` into a Substrait `SortRel`.
         private def encode_sort(plan : Plan::Sort) : Rel
           inp_rel = encode_rel(plan.input)
           in_schema = plan.input.schema
@@ -4139,6 +4161,7 @@ module QueryFlow
           SortRel.new(inp_rel, sorts)
         end
 
+        # Recursively encodes a `LogicalExpr` against `schema` into a Substrait `Expression`.
         private def encode_expr(expr : LogicalExpr, schema : Arrow::Schema) : Expression
           case expr
           when AliasExpr
@@ -4215,6 +4238,7 @@ module QueryFlow
           end
         end
 
+        # Encodes a `BinaryExpr` as a Substrait `ScalarFunctionExpression`.
         private def encode_binary(expr : BinaryExpr, schema : Arrow::Schema) : Expression
           uri, fn_name = case expr.op
                          when .eq?  then {URI_COMPARISON, "equal"}
@@ -4244,6 +4268,7 @@ module QueryFlow
           )
         end
 
+        # Encodes a `ScalarValue` into a Substrait `LiteralExpression`.
         private def encode_literal(sv : ScalarValue) : LiteralExpression
           val = sv.value
           if val.nil?
@@ -4297,12 +4322,14 @@ module QueryFlow
           end
         end
 
+        # Encodes an `Arrow::Schema` into a Substrait `NamedStruct`.
         private def encode_schema(schema : Arrow::Schema) : NamedStruct
           names = schema.fields.map(&.name)
           types = schema.fields.map { |f| encode_type(f.data_type, nullable: f.nullable?) }
           NamedStruct.new(names, types, Nullability::Required)
         end
 
+        # Encodes an `Arrow::DataType` and `nullable` flag into a `SubstraitType`.
         private def encode_type(dt : Arrow::DataType, nullable : Bool) : SubstraitType
           nullability = nullable ? Nullability::Nullable : Nullability::Required
           case dt.kind
@@ -4358,6 +4385,7 @@ module QueryFlow
           end
         end
 
+        # Maps an `Arrow::TimeUnit` to its Substrait timestamp precision (`0`, `3`, `6`, or `9`).
         private def time_unit_to_precision(unit : Arrow::TimeUnit) : Int32
           case unit
           when .second?      then 0
@@ -4373,6 +4401,7 @@ module QueryFlow
       # Built-in Vectorized Scalar UDFs for DataFusion 54 Compatibility
       # ----------------------------------------------------------------
       private module BuiltinUdfs
+        # Looks up a built-in vectorized scalar UDF by lowercase function `name`, or returns `nil`.
         def self.get?(name : String) : ScalarUDF?
           case name
           when "like"
@@ -4418,12 +4447,14 @@ module QueryFlow
           end
         end
 
+        # Reads an optional UTF-8 string value at row `idx` from `arr` (handling `Arrow::ConstantArray`).
         def self.read_string_at(arr : Arrow::ColumnArray, idx : Int32) : String?
           col, row = arr.is_a?(Arrow::ConstantArray) ? {arr.value, 0} : {arr, idx}
           return nil if col.null?(row)
           col.as(Arrow::Utf8ViewArray)[row]
         end
 
+        # Reads an optional numeric value coerced to `Float64` at row `idx` from `arr`.
         def self.read_float_at(arr : Arrow::ColumnArray, idx : Int32) : Float64?
           col, row = arr.is_a?(Arrow::ConstantArray) ? {arr.value, 0} : {arr, idx}
           return nil if col.null?(row)
@@ -4442,6 +4473,7 @@ module QueryFlow
           end
         end
 
+        # Reads an optional integer value coerced to `Int64` at row `idx` from `arr`.
         def self.read_int64_at(arr : Arrow::ColumnArray, idx : Int32) : Int64?
           col, row = arr.is_a?(Arrow::ConstantArray) ? {arr.value, 0} : {arr, idx}
           return nil if col.null?(row)
@@ -4458,6 +4490,7 @@ module QueryFlow
           end
         end
 
+        # Compiles a SQL `LIKE`/`ILIKE` pattern (with `%`, `_`, and optional `escape`) into an anchored `Regex`.
         private def self.compile_like_regex(pattern : String, case_insensitive : Bool, escape : Char? = '\\') : Regex
           sb = String::Builder.new
           sb << "\\A"
@@ -4485,6 +4518,7 @@ module QueryFlow
           Regex.new(sb.to_s, opts)
         end
 
+        # Evaluates vectorized SQL `LIKE`/`ILIKE` over `args` into an `Arrow::BooleanArray`.
         private def self.eval_like(args : Array(Arrow::ColumnArray), pool : Arrow::MemoryPool, case_insensitive : Bool) : Arrow::ColumnArray
           len = args[0].length
           esc : Char? = if args.size >= 3
@@ -4513,6 +4547,7 @@ module QueryFlow
           Arrow::BooleanArray.from_nullable(result, pool: pool)
         end
 
+        # Evaluates a binary string predicate over `args[0]` and `args[1]` into an `Arrow::BooleanArray`.
         private def self.eval_str_pred(args : Array(Arrow::ColumnArray), pool : Arrow::MemoryPool, & : String, String -> Bool) : Arrow::ColumnArray
           len = args[0].length
           result = Array(Bool?).new(len) do |i|
@@ -4523,6 +4558,7 @@ module QueryFlow
           Arrow::BooleanArray.from_nullable(result, pool: pool)
         end
 
+        # Evaluates vectorized `regexp_like(str, pattern[, flags])` into an `Arrow::BooleanArray`.
         private def self.eval_regexp_like(args : Array(Arrow::ColumnArray), pool : Arrow::MemoryPool) : Arrow::ColumnArray
           len = args[0].length
           flags = args.size >= 3 ? (read_string_at(args[2], 0) || "") : ""
@@ -4548,6 +4584,7 @@ module QueryFlow
           Arrow::BooleanArray.from_nullable(result, pool: pool)
         end
 
+        # Maps a unary string transformation over `args[0]` into an `Arrow::Utf8ViewArray`.
         private def self.eval_str_map(args : Array(Arrow::ColumnArray), pool : Arrow::MemoryPool, & : String -> String) : Arrow::ColumnArray
           len = args[0].length
           result = Array(String?).new(len) do |i|
@@ -4557,6 +4594,7 @@ module QueryFlow
           Arrow::Utf8ViewArray.from_nullable(result, pool: pool)
         end
 
+        # Computes character or byte length of each string in `args[0]` into an `Arrow::Int64Array`.
         private def self.eval_str_len(args : Array(Arrow::ColumnArray), pool : Arrow::MemoryPool, bytes : Bool) : Arrow::ColumnArray
           len = args[0].length
           result = Array(Int64?).new(len) do |i|
@@ -4566,6 +4604,7 @@ module QueryFlow
           Arrow::Int64Array.from_nullable(result, pool: pool)
         end
 
+        # Applies a unary `Float64 -> Float64` function over `args[0]` into an `Arrow::Float64Array`.
         private def self.eval_float_unary(args : Array(Arrow::ColumnArray), pool : Arrow::MemoryPool, & : Float64 -> Float64) : Arrow::ColumnArray
           len = args[0].length
           result = Array(Float64?).new(len) do |i|
@@ -4575,6 +4614,7 @@ module QueryFlow
           Arrow::Float64Array.from_nullable(result, pool: pool)
         end
 
+        # Evaluates `round(x[, digits])` over `args` into an `Arrow::Float64Array`.
         private def self.eval_round(args : Array(Arrow::ColumnArray), pool : Arrow::MemoryPool) : Arrow::ColumnArray
           len = args[0].length
           result = Array(Float64?).new(len) do |i|
@@ -4591,6 +4631,7 @@ module QueryFlow
           Arrow::Float64Array.from_nullable(result, pool: pool)
         end
 
+        # Evaluates integer modulo `args[0] % args[1]` (returning `nil` on zero divisor) into an `Arrow::Int64Array`.
         private def self.eval_mod(args : Array(Arrow::ColumnArray), pool : Arrow::MemoryPool) : Arrow::ColumnArray
           len = args[0].length
           result = Array(Int64?).new(len) do |i|
@@ -4601,11 +4642,15 @@ module QueryFlow
           Arrow::Int64Array.from_nullable(result, pool: pool)
         end
 
+        # Polymorphic numeric `ScalarUDF` preserving integer vs. floating-point return types
+        # for built-in functions such as `abs`, `least`, and `greatest`.
         class DynamicNumericUDF
           include ScalarUDF
 
+          # Registered SQL/Substrait function name.
           getter name : String
 
+          # Creates a `DynamicNumericUDF` for `name` with optional variadic min/max behavior.
           def initialize(
             @name : String,
             @variadic_min : Bool = false,
@@ -4615,6 +4660,7 @@ module QueryFlow
             @fn = block
           end
 
+          # Resolves the common coerced `Arrow::DataType` across `arg_types`.
           def return_type(arg_types : Array(Arrow::DataType)) : Arrow::DataType
             return Arrow::DataType.float64 if arg_types.empty?
             dt = arg_types[0]
@@ -4622,6 +4668,7 @@ module QueryFlow
             dt
           end
 
+          # Evaluates this numeric UDF over `args` into an `Arrow::Int64Array` or `Arrow::Float64Array`.
           def invoke(args : Array(Arrow::ColumnArray), pool : Arrow::MemoryPool) : Arrow::ColumnArray
             len = args[0].length
             dt = args[0].data_type
@@ -4670,17 +4717,22 @@ module QueryFlow
           end
         end
 
+        # Built-in `date_bin(stride, source[, origin])` `ScalarUDF` bucketing timestamps
+        # to fixed-width intervals aligned to `origin`.
         class DateBinUDF
           include ScalarUDF
 
+          # Returns `"date_bin"`.
           def name : String
             "date_bin"
           end
 
+          # Returns the source timestamp `Arrow::DataType` (defaulting to nanosecond timestamp).
           def return_type(arg_types : Array(Arrow::DataType)) : Arrow::DataType
             arg_types[1]? || Arrow::DataType.timestamp(Arrow::TimeUnit::Nanosecond)
           end
 
+          # Evaluates `date_bin` over `(stride, source[, origin])` arrays into a timestamp-typed `Arrow::Int64Array`.
           def invoke(args : Array(Arrow::ColumnArray), pool : Arrow::MemoryPool) : Arrow::ColumnArray
             len = args[1].length
             out_dt = args[1].data_type
@@ -4711,6 +4763,7 @@ module QueryFlow
         @types = {} of UInt32 => String
         @type_variations = {} of UInt32 => String
 
+        # Indexes extension declarations in `plan` and binds table/UDF resolution to `session`.
         def initialize(@plan : SubstraitPlan, @session : Session)
           @plan.extensions.each do |decl|
             if ef = decl.extension_function
@@ -4723,6 +4776,7 @@ module QueryFlow
           end
         end
 
+        # Decodes the root relation of `@plan` into a `QueryFlow::LogicalPlan`.
         def decode : LogicalPlan
           raise Error.new("Substrait Plan contains no relations") if @plan.relations.empty?
           plan_rel = @plan.relations[0]
@@ -4736,6 +4790,7 @@ module QueryFlow
           end
         end
 
+        # Applies `RelRoot#names` output column aliases onto `plan` when they differ from current names.
         private def apply_root_names(plan : LogicalPlan, names : Array(String)) : LogicalPlan
           return plan if names.empty? || names.size != plan.schema.size
           current_names = plan.schema.column_names
@@ -4756,6 +4811,7 @@ module QueryFlow
           Plan::Projection.new(plan, proj_exprs)
         end
 
+        # Wraps `plan` in a `Plan::Projection` when `common` specifies a non-identity `Emit` mapping.
         private def apply_common_emit(plan : LogicalPlan, common : RelCommon) : LogicalPlan
           mapping = common.emit_output_mapping
           return plan unless mapping
@@ -4777,6 +4833,7 @@ module QueryFlow
           Plan::Projection.new(plan, exprs)
         end
 
+        # Recursively decodes a Substrait `Rel` node into a `QueryFlow::LogicalPlan`.
         private def decode_rel(rel : Rel) : LogicalPlan
           case rel
           when ReadRel
@@ -4819,6 +4876,8 @@ module QueryFlow
           end
         end
 
+        # Resolves a multi-part `NamedTable` reference against `@session`, falling back to
+        # `schema.table` or bare `table` names for DataFusion compatibility.
         private def resolve_named_table(parts : Array(String)) : {TableReference, TableProvider}
           raise UnsupportedError.new("ReadRel NamedTable has empty names list") if parts.empty?
 
@@ -4844,6 +4903,7 @@ module QueryFlow
           end
         end
 
+        # Decodes a Substrait `ReadRel` (named table or virtual table) into a `LogicalPlan`.
         private def decode_read(rel : ReadRel) : LogicalPlan
           if rel.virtual_table?
             schema = decode_named_struct(rel.base_schema)
@@ -4881,6 +4941,7 @@ module QueryFlow
           apply_common_emit(plan, rel.common)
         end
 
+        # Decodes a Substrait `SetRel` into left-associated `Plan::SetOp` nodes.
         private def decode_set(rel : SetRel) : LogicalPlan
           raise Error.new("SetRel requires at least 2 inputs, got #{rel.inputs.size}") if rel.inputs.size < 2
           kind, all = case rel.op
@@ -4906,6 +4967,7 @@ module QueryFlow
           apply_common_emit(acc, rel.common)
         end
 
+        # Decodes a Substrait `ProjectRel` into `Plan::Projection` (or `Plan::Window` when window functions are present).
         private def decode_project(rel : ProjectRel) : LogicalPlan
           inp = decode_rel(rel.input)
           in_schema = inp.schema
@@ -4930,6 +4992,7 @@ module QueryFlow
           Plan::Projection.new(inp, deduped)
         end
 
+        # Decodes a `ProjectRel` containing `WindowFunctionExpression`s into `Plan::Window` plus optional projection.
         private def decode_window_project(inp : LogicalPlan, rel : ProjectRel) : LogicalPlan
           in_schema = inp.schema
           win_exprs = [] of LogicalExpr
@@ -4970,6 +5033,7 @@ module QueryFlow
           Plan::Projection.new(win_plan, deduplicate_expr_names(selected))
         end
 
+        # Decodes a Substrait `WindowFunctionExpression` into a `WindowExpr`.
         private def decode_window_function(wf : WindowFunctionExpression, schema : Arrow::Schema) : WindowExpr
           raw_name = lookup_function_name(wf.function_reference)
           base = base_function_name(raw_name)
@@ -5013,6 +5077,7 @@ module QueryFlow
           WindowExpr.new(wfunc, args, parts, orders, frame: frame)
         end
 
+        # Converts a Substrait `WindowBound` into a `SqlParser::WindowFrameBound`.
         private def decode_window_bound(b : WindowBound?, is_start : Bool) : SqlParser::WindowFrameBound
           if b.nil?
             return SqlParser::WindowFrameBound.new(is_start ? SqlParser::WindowFrameBoundKind::UnboundedPreceding : SqlParser::WindowFrameBoundKind::UnboundedFollowing)
@@ -5026,6 +5091,7 @@ module QueryFlow
           end
         end
 
+        # Decodes a Substrait `AggregateRel` into `Plan::Aggregate` or `Plan::Distinct`.
         private def decode_aggregate(rel : AggregateRel) : LogicalPlan
           inp = decode_rel(rel.input)
           in_schema = inp.schema
@@ -5086,6 +5152,7 @@ module QueryFlow
           apply_common_emit(agg_plan, rel.common)
         end
 
+        # Decodes a Substrait `AggregateFunction` (and optional measure filter) into an `AggregateExpr`.
         private def decode_aggregate_function(
           af : AggregateFunction,
           schema : Arrow::Schema,
@@ -5166,6 +5233,7 @@ module QueryFlow
           end
         end
 
+        # Extracts the quantile `Float64` argument from a percentile aggregate's argument list (defaulting to `0.5`).
         private def extract_substrait_quantile(args : Array(LogicalExpr)) : Float64
           q = 0.5
           if args.size >= 2 && args[1].is_a?(LiteralExpr)
@@ -5180,6 +5248,7 @@ module QueryFlow
           q
         end
 
+        # Decodes a Substrait `JoinRel` into `Plan::Join` (with optional residual and post-join filters).
         private def decode_join(rel : JoinRel) : LogicalPlan
           left = decode_rel(rel.left)
           right = decode_rel(rel.right)
@@ -5222,6 +5291,7 @@ module QueryFlow
           apply_common_emit(joined, rel.common)
         end
 
+        # Splits a conjunctive join condition into equi-join `{left_col, right_col}` pairs and `residual` predicates.
         private def extract_equi_join_pairs(
           expr : Expression,
           left : LogicalPlan,
@@ -5257,6 +5327,7 @@ module QueryFlow
           residual << expr
         end
 
+        # Recursively decodes a Substrait `Expression` against `schema` into a `LogicalExpr`.
         private def decode_expr(expr : Expression, schema : Arrow::Schema) : LogicalExpr
           case expr
           when FieldReferenceExpression
@@ -5292,6 +5363,7 @@ module QueryFlow
           end
         end
 
+        # Decodes a Substrait `ScalarFunctionExpression` into a built-in `LogicalExpr` or `ScalarUdfExpr`.
         private def decode_scalar_function(expr : ScalarFunctionExpression, schema : Arrow::Schema) : LogicalExpr
           raw_name = lookup_function_name(expr.function_reference)
           base = base_function_name(raw_name)
@@ -5374,6 +5446,7 @@ module QueryFlow
           end
         end
 
+        # Returns `true` if `ref` refers to an unsigned integer Substrait type variation.
         private def unsigned_variation?(ref : UInt32) : Bool
           return false if ref == 0_u32
           if name = @type_variations[ref]?
@@ -5385,6 +5458,7 @@ module QueryFlow
           end
         end
 
+        # Decodes a Substrait `LiteralExpression` into a `ScalarValue`.
         private def decode_literal(lit : LiteralExpression) : ScalarValue
           unsigned = unsigned_variation?(lit.type_variation_reference)
           case lit.kind
@@ -5444,6 +5518,7 @@ module QueryFlow
           end
         end
 
+        # Decodes a Substrait `NamedStruct` into an `Arrow::Schema`.
         private def decode_named_struct(ns : NamedStruct) : Arrow::Schema
           fields = ns.names.map_with_index do |name, i|
             st = ns.struct_types[i]
@@ -5452,6 +5527,7 @@ module QueryFlow
           Arrow::Schema.new(fields)
         end
 
+        # Decodes a `SubstraitType` into its corresponding `Arrow::DataType`.
         private def decode_type(st : SubstraitType) : Arrow::DataType
           unsigned = unsigned_variation?(st.type_variation_reference)
           case st.tag
@@ -5516,6 +5592,7 @@ module QueryFlow
           end
         end
 
+        # Maps a Substrait timestamp `precision` (`0`, `3`, `6`, `9`) to an `Arrow::TimeUnit`.
         private def precision_to_time_unit(precision : Int32) : Arrow::TimeUnit
           case precision
           when 0 then Arrow::TimeUnit::Second
@@ -5525,14 +5602,17 @@ module QueryFlow
           end
         end
 
+        # Resolves a Substrait `function_anchor` to its declared extension function name.
         private def lookup_function_name(anchor : UInt32) : String
           @functions[anchor]? || raise Error.new("Unknown Substrait extension function anchor #{anchor}")
         end
 
+        # Strips Substrait compound signature suffixes (`"add:i64_i64"` -> `"add"`) and lowercases.
         private def base_function_name(raw : String) : String
           raw.split(':', 2)[0].downcase
         end
 
+        # Aliases any duplicate output column names in `exprs` so positional references stay unique.
         private def deduplicate_expr_names(exprs : Array(LogicalExpr)) : Array(LogicalExpr)
           used = Set(String).new
           exprs.map_with_index do |e, i|
